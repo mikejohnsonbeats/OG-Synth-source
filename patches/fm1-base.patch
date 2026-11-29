@@ -1,19 +1,47 @@
 diff --git a/device/app.ld b/device/app.ld
-index 26a98b4..eb73fbc 100644
+index 26a98b4..3e188a7 100644
 --- a/device/app.ld
 +++ b/device/app.ld
-@@ -12,7 +12,9 @@
+@@ -3,19 +3,22 @@
+  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
+ /* Felucca memory map.
+  * Code + constants execute in place from XIP (app.bin offset 0 = 0x02000120).
+- * 0x01C00000..0x01C08000 holds .ram_text (code that must run while the flash
++ * 0x01C00000..0x01C09000 holds .ram_text (code that must run while the flash
+  * is busy: the flash driver; an app's audio code, out of the XIP cache's way). (It was 24 KB, the last 8 KB
+- * kept for RAM-run debug; LOOM-8's note starts took them, 2026-10-19.)
++ * kept for RAM-run debug; LOOM-8's note starts took them, 2026-10-19. (OGS 2.2.0) 36 KB: the pool gave 4 KB,
++ * RAM and POOL moved up by exactly 4 KiB, so every data address keeps its low 12 bits.)
+  * RAM  : .data/.bss (96 KiB)
+  * POOL : big zero-initialised buffers (FX lines, canvases), section .pool
+  * STACKS with 256-byte guard bands; NOINIT survives resets and UBOOT entry.
   * 0x01C7FD50.. is reserved: boot_info, boot-state mailbox, vector table. */
  MEMORY
  {
 -    XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x8DFBC
-+    XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x95FBC   /* (OGS 2.1.0) the app slot 0x8DFBC + 32 KiB: .ram_text, last, is
-+                                                         * packed after the link (tools/build.py rt_lz); the slot is checked
-+                                                         * on the image */
-     RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x8000
-     RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 96K
-     POOL   (rw)  : ORIGIN = 0x01C20000, LENGTH = 0x54000
-@@ -30,13 +32,14 @@ SECTIONS
+-    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x8000
+-    RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 96K
+-    POOL   (rw)  : ORIGIN = 0x01C20000, LENGTH = 0x54000
++    XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x96FBC   /* (OGS 2.1.0) the app slot 0x8DFBC + RAMTEXT (36 KiB): .ram_text,
++                                                         * last, is packed after the link (tools/build.py rt_lz); the slot is
++                                                         * checked on the image */
++    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x9000   /* (OGS 2.2.0) was 0x8000 */
++    RAM    (rwx) : ORIGIN = 0x01C09000, LENGTH = 96K      /* (OGS 2.2.0) was 0x01C08000 */
++    POOL   (rw)  : ORIGIN = 0x01C21000, LENGTH = 0x53000  /* (OGS 2.2.0) was 0x01C20000, 0x54000: up to _guard0 as before */
+     NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
+ }
+ SECTIONS
+@@ -24,22 +27,34 @@ SECTIONS
+      * and the radio trim (*.rf_trim, CONFIG_RF_TRIM_CODE_AT_RAM in their demos) run from RAM: the trim
+      * draws ~500 ms of high current, and fetching from the flash meanwhile corrupts what is read
+      * (the crashes 0.7 s into every BT start, fm1-ble notes/03-05) */
+-    .text : { KEEP(*(.text.crt0)) *(.text*) *(.rodata*)
++    /* (OGS 2.2.0) _ogs_str0: the strings first among the constants — an app's 16-bit offsets from here (OGS: names of parameter
++     * descriptors, tools/build.py pdtab); .pdtab: tables the build fills after the link from .pdsrc (not in the image) —
++     * (OGS 2.2.0, miejsce) no longer here: in NOINIT's free RAM, below */
++    .text : { KEEP(*(.text.crt0)) *(.text*) _ogs_str0 = .; *(.rodata.str1.1) *(.rodata*)
+               *(.bt_stack_code .ble_sm_code .hci_controller_code .ble_hci_code .ble_att_code .ble_db_code
+                 .classic_lmp_code .link_bulk_code .classic_rf_code .lmp_irq_code .ble_gatt_code .ble_ll_code
                  .ble_rf_code .bt_rf_code .hci_interface_code .vendor_manager_code .device_manager_code)
                *(.*_const)
                . = ALIGN(4); _etext = .; } > XIP
@@ -28,14 +56,46 @@ index 26a98b4..eb73fbc 100644
      _rt_load = LOADADDR(.ram_text);
 -    .data : { . = ALIGN(4); _data_start = .; *(.data*) *(.sdata*) *(.*_data) . = ALIGN(4); _data_end = .; } > RAM AT > XIP
 -    _data_load = LOADADDR(.data);
++    ASSERT(_rt_end <= 0x01C08F00, "(OGS 2.2.0) .ram_text would reach the crt0 STATUS words at 0x01C08F00 (felucca-bsp crt0.S)")
      .bss (NOLOAD) : { _bss_start = .; *(.bss*) *(.sbss*) *(COMMON) *(.*_bss) *(.bd_base) . = ALIGN(4); _bss_end = .; } > RAM
      .pool (NOLOAD) : { _pool_start = .; *(.pool*) . = ALIGN(4); _pool_end = .; } > POOL
++    .pdsrc 0x30000000 : { _pdsrc0 = .; KEEP(*(.pdsrc)) }   /* (OGS 2.2.0) the rows .pdtab gets (tools/build.py pdtab): not in the image */
      .noinit (NOLOAD) : { *(.noinit*) } > NOINIT
++    /* (OGS 2.2.0, miejsce) .pdtab (the tables tools/build.py pdtab fills) and .ramro (an app's constants read from RAM) in the
++     * NOINIT RAM .noinit leaves free: in the image after .ram_text, packed like it (tools/build.py rt_lz: a second stream),
++     * unpacked at boot (main_fm1.c) before anything reads them; the same bytes as when they were constants in the XIP */
++    .pdtab : ALIGN(4) { _pdtab0 = .; KEEP(*(.pdtab)) _pdtab1 = .; KEEP(*(.ramro .ramro.*)) . = ALIGN(4); _ramro1 = .; } > NOINIT AT > XIP
++    _pd_load = LOADADDR(.pdtab);
++    ASSERT(_ramro1 <= 0x01C7FD50, "(OGS 2.2.0) .pdtab / .ramro would reach the reserved top of RAM 0x01C7FD50 (boot info, mailbox, vectors; felucca-bsp fm1_guard.h)")
+     _guard0 = 0x01C74000; _ustack_lo = 0x01C74100; _ustack_top = 0x01C7A000;
+     _guard1 = 0x01C7A000; _sstack_lo = 0x01C7A100; _sstack_top = 0x01C7C000;
+     /DISCARD/ : { *(.comment) *(.note*) }
 diff --git a/device/backup.c b/device/backup.c
-index 79fa057..8a37cf3 100644
+index 79fa057..d93a20b 100644
 --- a/device/backup.c
 +++ b/device/backup.c
-@@ -396,13 +396,13 @@ static int rs_commit(void)
+@@ -99,19 +99,7 @@ static void bu_wr16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t
+ static void bu_wr32(uint8_t *p, uint32_t v) { bu_wr16(p, v); bu_wr16(p + 2, v >> 16); }
+ static uint32_t bu_obj(uint32_t i) { return bu_objs[i]; }
+ 
+-static uint32_t bu_crc(uint32_t c, const uint8_t *p, uint32_t n)   /* zlib's crc32(c, p, n): chains */
+-{
+-    static const uint32_t T[16] = {
+-        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+-        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
+-    c = ~c;
+-    while (n--) {
+-        c ^= *p++;
+-        c = (c >> 4) ^ T[c & 15u];
+-        c = (c >> 4) ^ T[c & 15u];
+-    }
+-    return ~c;
+-}
++#define bu_crc st_crc32c                              /* zlib's crc32(c, p, n): chains ((OGS 2.2.0) storage.c's, one table) */
+ 
+ /* ------------------------------------------------------------- backup --- */
+ enum { BU_S_HEAD, BU_S_REC, BU_S_BODY, BU_S_TAIL, BU_S_END };
+@@ -396,13 +384,13 @@ static int rs_commit(void)
  static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
  {
      uint8_t hd[BU_HEAD];
@@ -51,7 +111,7 @@ index 79fa057..8a37cf3 100644
          rc = RS_E_SIZE;
          goto out;
      }
-@@ -410,8 +410,11 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
+@@ -410,8 +398,11 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
          rc = RS_E_FETCH;
          goto out;
      }
@@ -65,7 +125,7 @@ index 79fa057..8a37cf3 100644
          rc = RS_E_HEAD;
          goto out;
      }
-@@ -423,6 +426,14 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
+@@ -423,6 +414,14 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
      for (i = 0; i < BU_NOBJ; i++) {
          rs_ent_t *e = &rs_rec.e[i];
          uint8_t r[BU_REC];
@@ -80,27 +140,85 @@ index 79fa057..8a37cf3 100644
          if (rs_fetch(pos, r, BU_REC)) {
              rc = RS_E_FETCH;
              goto out;
+diff --git a/device/cpu2.c b/device/cpu2.c
+index 5ac34bb..c952430 100644
+--- a/device/cpu2.c
++++ b/device/cpu2.c
+@@ -6,9 +6,22 @@
+ #include "fm1_cpu1.h"
+ 
+ static uint8_t cpu2_booting;                    /* app_init is running: the one time it may start (main_fm1.c) */
++/* (OGS 2.2.0) whether the second core ran in the boot before this one: taking jobs past the first seconds (main_fm1.c
++ * main loop). A failed boot after that (a quick power cycle, a crash elsewhere: bootguard counts any reset in the first
++ * 30 s) was not its start, so the fallback below does not apply: before, one quick power cycle left a whole session on
++ * one core (the voices of a dual-core engine twice as dear) while the setting said ON */
++#define CPU2_SEEN_MAGIC 0x32555043u            /* "CPU2" */
++static struct { uint32_t magic, ok; } cpu2_seen __attribute__((section(".noinit")));
++static uint8_t cpu2_prev_ok;
+ 
+ /* at boot, before app_init: the bar an earlier build set is lifted (FM1B_BUILD: tools/build.py build_id) */
+-static void cpu2_boot(void) { fm1_cpu1_bar_build(FM1B_BUILD); }
++static void cpu2_boot(void)
++{
++    fm1_cpu1_bar_build(FM1B_BUILD);
++    cpu2_prev_ok = cpu2_seen.magic == CPU2_SEEN_MAGIC && cpu2_seen.ok == 1u;
++    cpu2_seen.magic = CPU2_SEEN_MAGIC;
++    cpu2_seen.ok = 0;
++}
+ 
+ int plat_cpu2_set(int on)
+ {
+@@ -22,7 +35,7 @@ int plat_cpu2_set(int on)
+     /* at power-on only, in app_init, before the audio and the timers (the start that works: Melodee's, X0X's; safe
+      * mode runs no app). With the fallback (fm1.toml cpu2_fallback), not after a failed start: one core; without,
+      * always (a failure restarts, and two failed starts are safe mode) */
+-    if (!cpu2_booting || (FM1_CPU1_FALLBACK && bootguard.failed))
++    if (!cpu2_booting || (FM1_CPU1_FALLBACK && bootguard.failed && !cpu2_prev_ok))
+         return -1;
+     return fm1_cpu1_start();
+ }
 diff --git a/device/gfx.c b/device/gfx.c
-index 4d4f45c..a4c8841 100644
+index 4d4f45c..ef7d150 100644
 --- a/device/gfx.c
 +++ b/device/gfx.c
-@@ -9,9 +9,12 @@ typedef struct {               /* proportional, see tools/gen_font.py */
+@@ -4,15 +4,32 @@
+ /* Small-canvas renderer (no full framebuffer). Draw text/lines into
+  * an off-screen strip, then blit it in one DMA transfer. Pixels are stored
+  * byte-swapped (the panel takes RGB565 big-endian). */
++typedef struct {               /* (OGS 2.2.0) the codes of a family of fonts, one per context (tools/gen_font.py cx_of) */
++    const uint8_t *sym;        /* the symbols of every code in canonical order, code after code */
++    uint16_t so[9];            /* where context k's symbols start in sym */
++    uint8_t nl[9][15];         /* how many codes of each length 1..15 in context k */
++} font_cx_t;
+ typedef struct {               /* proportional, see tools/gen_font.py */
+     uint8_t h;
      uint8_t pad;               /* bitmap starts this many pixels left of the pen */
      uint8_t first, last;
-     const uint8_t *adv;        /* advance per glyph */
+-    const uint8_t *adv;        /* advance per glyph */
 -    const uint8_t *bw;         /* bitmap width per glyph (starts FONT_PAD left of the pen) */
 -    const uint16_t *off;       /* byte offset of each glyph */
 -    const uint8_t *data;
-+    const uint8_t *bw;         /* cell width per glyph (starts FONT_PAD left of the pen) */
-+    const uint16_t *off;       /* bit offset of each glyph in data */
++    const uint8_t *adv;        /* advance per glyph ((OGS 2.2.0) font_adv: 4 bits each over a base when they fit) */
++    const uint8_t *off;        /* (OGS 2.2.0) where each glyph's bits start in data (font_at: lengths, every 16th's start) */
 +    const uint8_t *data;       /* the coded inked boxes (font_box) */
-+    const uint8_t *box;        /* inked box per glyph in its cell: x0, y0, w, h (only this is stored) */
-+    const uint8_t *sym;        /* (OGS 2.0) the code's symbols in canonical order */
-+    uint8_t nl[16];            /* how many codes of each length 1..15 */
++    uint8_t bw[4];             /* (OGS 2.2.0) bits of the inked box's x0, y0, w, h at the start of each glyph's bits (was a
++                                * table of 4 bytes per glyph); the box is the only part of the cell stored */
++    const font_cx_t *cx;       /* (OGS 2.2.0) its family's codes (was a code of its own per font: nl[16], sym) */
  } felucca_font_t;
++/* (OGS 2.2.0) glyph gi's advance: adv[0] = 0xFF: a byte each from adv[1]; else adv[0] the font's smallest and from adv[1] the
++ * rest over it, 4 bits each, the even glyph's low (tools/gen_font.py font_adv; was a byte each) */
++static __attribute__((noinline)) uint32_t font_adv(const felucca_font_t *f, uint32_t gi)
++{
++    const uint8_t *a = f->adv;
++    return a[0] == 0xFFu ? a[1u + gi] : ((uint32_t)a[1u + (gi >> 1)] >> ((gi & 1u) << 2) & 15u) + a[0];
++}
++/* (OGS 2.2.0) cell width of glyph gi (the cell starts pad left of the pen): its advance + 2 pad in every font
++ * (tools/gen_font.py checks it), so no table of its own any more (was FONT_*_BW, a byte per glyph) */
++#define FONT_BW(f, gi) ((int32_t)font_adv((f), (gi)) + 2 * (int32_t)(f)->pad)
  #include "felucca_font.h"
  
-@@ -23,6 +26,9 @@ static uint16_t cv_px[CV_MAX] __attribute__((section(".pool")));
+ #ifndef APP_CANVAS_PX
+@@ -23,6 +40,9 @@ static uint16_t cv_px[CV_MAX] __attribute__((section(".pool")));
  static uint32_t cv_w, cv_h;
  static int32_t cv_oy;            /* y offset for graph drawing */
  static int32_t cv_y0, cv_y1;     /* X0X: the rows drawing may touch (cv_band) */
@@ -110,7 +228,7 @@ index 4d4f45c..a4c8841 100644
  
  #define RGB(r, g, b) ((uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3)))
  #define C_BLACK 0x0000u
-@@ -62,7 +68,7 @@ static inline uint16_t swap16(uint32_t c) { return (uint16_t)(((c >> 8) & 0xFFu)
+@@ -62,7 +82,7 @@ static inline uint16_t swap16(uint32_t c) { return (uint16_t)(((c >> 8) & 0xFFu)
  
  static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
  {
@@ -119,7 +237,7 @@ index 4d4f45c..a4c8841 100644
      if (w * h > CV_MAX)
          h = CV_MAX / w;
      lcd_sync();                     /* the last blit may still read cv_px */
-@@ -70,9 +76,11 @@ static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
+@@ -70,9 +90,11 @@ static void cv_begin(uint32_t w, uint32_t h, uint16_t bg)
      cv_h = h;
      cv_oy = cv_y0 = 0;
      cv_y1 = (int32_t)h;
@@ -134,7 +252,7 @@ index 4d4f45c..a4c8841 100644
  }
  
  /* X0X: draw the next things as if the canvas were rows y0 .. y0+h-1 alone (one band of a
-@@ -102,7 +110,7 @@ static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
+@@ -102,7 +124,7 @@ static inline void cv_pset(int32_t x, int32_t y, uint16_t c)
  static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
  {
      int32_t x1 = x + w, y1 = y + h + cv_oy, i;
@@ -143,7 +261,7 @@ index 4d4f45c..a4c8841 100644
      y += cv_oy;                             /* clipped once, then filled row by row */
      if (x < 0)
          x = 0;
-@@ -114,7 +122,7 @@ static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
+@@ -114,7 +136,7 @@ static void cv_rect(int32_t x, int32_t y, int32_t w, int32_t h, uint16_t c)
          y1 = cv_y1;
      for (; y < y1; y++)
          for (i = x; i < x1; i++)
@@ -152,50 +270,82 @@ index 4d4f45c..a4c8841 100644
  }
  
  static void cv_line(int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint16_t c)
-@@ -149,22 +157,63 @@ static uint32_t glyph(const felucca_font_t *f, uint32_t ch)
+@@ -149,22 +171,95 @@ static uint32_t glyph(const felucca_font_t *f, uint32_t ch)
      return ch - f->first;
  }
  
-+/* (OGS 2.0) glyph gi's inked box decoded into px (FONT_BOX_MAX bytes, the caller's: no RAM of its own), coverage
-+ * 0..15 per pixel row by row (box w x h). The coding (tools/gen_font.py, lossless): a canonical Huffman code (nl,
-+ * sym; bits MSB first from bit off[gi]) of symbols s, s < 96 a run of (s & 31) + 1 pixels, s >> 5 = 0: coverage 0,
-+ * 1: coverage 15, 2: each a copy of the pixel a box row above; s >= 96 one pixel of coverage s - 96. */
++/* (OGS 2.0) glyph gi's inked box decoded into px (FONT_BOX_MAX bytes, the caller's: no RAM of its own): (2.2.0) px[0..3]
++ * the box x0, y0, w, h in the cell, from px + 4 coverage 0..15 per pixel row by row (box w x h). The coding
++ * (tools/gen_font.py, lossless), bits MSB first from bit off[gi]: the box's four numbers (bw[k] bits each), then symbols s in
++ * canonical Huffman codes, s >> 6 = 0: a run of (s & 63) + 1 pixels of coverage 0, 1: of coverage 15, 2: each a copy of the
++ * pixel a box row above; 3: one pixel of coverage s & 63. (2.2.0) Each symbol in its family's code of the context where it
++ * starts: the pixel before (at a row's start the row before's last; none: 0) x the pixel above (none: 0), each 0 / between /
++ * 15 — both already decoded. */
++/* (OGS 2.2.0) the bit where glyph gi's bits start in f->data: off[0] the unit's shift (4 or 8 bits), off[1] k, then every 16th
++ * glyph's start (2 B each, low first, k of them), then each glyph's length in units — its start = its 16's start + the lengths
++ * of those before it there (was 2 B per glyph); length 0 = drawn as '?' (tools/gen_font.py glyph_at) */
++static uint32_t font_at(const felucca_font_t *f, uint32_t gi)
++{
++    const uint8_t *o = f->off, *ln = o + 2u + 2u * o[1];
++    uint32_t at, g;
++    if (!ln[gi])
++        gi = (uint32_t)'?' - f->first;
++    at = o[2u + 2u * (gi >> 4)] | (uint32_t)o[3u + 2u * (gi >> 4)] << 8;
++    for (g = gi & ~15u; g < gi; g++)
++        at += (uint32_t)ln[g] << o[0];
++    return at;
++}
++
 +static void font_box(const felucca_font_t *f, uint32_t gi, uint8_t *px)
 +{
-+    const uint8_t *bx = f->box + 4u * gi;
-+    uint32_t at = f->off[gi], i = 0, w = bx[2], n = w * bx[3];
++    const font_cx_t *cx = f->cx;
++    uint32_t at = font_at(f, gi), i = 0, w, n, k;
++    for (k = 0; k < 4u; k++) {                     /* (2.2.0) the box: plain numbers, bw[k] bits */
++        uint32_t v = 0, b;
++        for (b = f->bw[k]; b; b--, at++)
++            v = v << 1 | ((uint32_t)(f->data[at >> 3] >> (7u - (at & 7u))) & 1u);
++        px[k] = (uint8_t)v;
++    }
++    w = px[2];
++    n = w * px[3];
++    px += 4;
 +    while (i < n) {
-+        uint32_t code = 0, first = 0, idx = 0, len, s = 96u, k, r;
-+        for (len = 1; len < 16u; len++) {          /* one bit at a time, as puff */
++        const uint32_t l = i ? px[i - 1] : 0u, a = i >= w ? px[i - w] : 0u;
++        const uint32_t c = (l ? (l == 15u ? 6u : 3u) : 0u) + (a ? (a == 15u ? 2u : 1u) : 0u);   /* the context */
++        const uint8_t *nl = cx->nl[c], *sym = cx->sym + cx->so[c];
++        uint32_t code = 0, first = 0, idx = 0, len, s = 192u, r;
++        for (len = 0; len < 15u; len++) {          /* one bit at a time, as puff */
 +            code |= (uint32_t)(f->data[at >> 3] >> (7u - (at & 7u))) & 1u;
 +            at++;
-+            if (code - first < f->nl[len]) {
-+                s = f->sym[idx + code - first];
++            if (code - first < nl[len]) {
++                s = sym[idx + code - first];
 +                break;
 +            }
-+            idx += f->nl[len];
-+            first = (first + f->nl[len]) << 1;
++            idx += nl[len];
++            first = (first + nl[len]) << 1;
 +            code <<= 1;
 +        }
-+        k = s >> 5;
-+        if (k >= 3u) {
-+            px[i++] = (uint8_t)(s - 96u);
++        k = s >> 6;
++        if (k == 3u) {
++            px[i++] = (uint8_t)(s & 63u);
 +            continue;
 +        }
-+        for (r = (s & 31u) + 1u; r && i < n; r--, i++)
++        for (r = (s & 63u) + 1u; r && i < n; r--, i++)
 +            px[i] = k == 2u ? px[i - w] : (uint8_t)(k * 15u);
 +    }
 +}
 +
-+/* coverage 0..15 of pixel (gx, gy) in glyph gi's cell, px = its box from font_box (0 outside the box) */
++/* coverage 0..15 of pixel (gx, gy) in glyph gi's cell, px = its box from font_box (0 outside the box); (2.2.0) the box
++ * itself in px[0..3] (font_box), f and gi only name the glyph */
 +static inline uint32_t font_a(const felucca_font_t *f, uint32_t gi, const uint8_t *px, int32_t gx, int32_t gy)
 +{
-+    const uint8_t *bx = f->box + 4u * gi;
-+    gx -= bx[0];
-+    gy -= bx[1];
-+    if ((uint32_t)gx >= bx[2] || (uint32_t)gy >= bx[3])
++    (void)f;
++    (void)gi;
++    gx -= px[0];
++    gy -= px[1];
++    if ((uint32_t)gx >= px[2] || (uint32_t)gy >= px[3])
 +        return 0;
-+    return px[(uint32_t)gy * bx[2] + (uint32_t)gx];
++    return px[4u + (uint32_t)gy * px[2] + (uint32_t)gx];
 +}
 +
  /* text in colour c, each pixel's coverage blended over what is already on the canvas (an
@@ -212,9 +362,9 @@ index 4d4f45c..a4c8841 100644
 -        gd = f->data + f->off[gi];
 -        for (gy = 0; gy < f->h; gy++)
 +        uint32_t gi = glyph(f, (uint8_t)*s), gx, gy, w;
-+        const uint8_t *gd = gp, *bx = f->box + 4u * gi;   /* only the inked box: the rest of the cell is 0 */
-+        w = bx[2];
++        const uint8_t *gd = gp + 4, *bx = gp;        /* only the inked box: the rest of the cell is 0; (2.2.0) the box in gp[0..3] */
 +        font_box(f, gi, gp);
++        w = bx[2];
 +        for (gy = 0; gy < bx[3]; gy++)
              for (gx = 0; gx < w; gx++) {
 -                uint32_t a = gd[gy * bpr + gx / 2u];
@@ -225,6 +375,24 @@ index 4d4f45c..a4c8841 100644
                  if (!a || (uint32_t)px >= cv_w || py < cv_y0 || py >= cv_y1)
                      continue;
                  if (a == 15u) {
+@@ -177,7 +272,7 @@ static int32_t cv_text(int32_t x, int32_t y, const felucca_font_t *f, const char
+                     cv_px[(uint32_t)py * cv_w + (uint32_t)px] = swap16((nr << 11) | (ng << 5) | nb);
+                 }
+             }
+-        x += f->adv[gi];
++        x += font_adv(f, gi);
+     }
+     return x;
+ }
+@@ -186,7 +281,7 @@ static int32_t text_w(const felucca_font_t *f, const char *s)
+ {
+     int32_t w = 0;
+     for (; *s; s++)
+-        w += f->adv[glyph(f, (uint8_t)*s)];
++        w += font_adv(f, glyph(f, (uint8_t)*s));
+     return w;
+ }
+ 
 diff --git a/device/lcd.c b/device/lcd.c
 index b82c594..24c92f6 100644
 --- a/device/lcd.c
@@ -256,14 +424,16 @@ index b82c594..24c92f6 100644
      lcd_window(x, y, x + w - 1u, y + h - 1u);
      lcd_data(px, w * h * 2u);
 diff --git a/device/main_fm1.c b/device/main_fm1.c
-index dd7cde2..f4d93f9 100644
+index dd7cde2..4b36402 100644
 --- a/device/main_fm1.c
 +++ b/device/main_fm1.c
-@@ -6,6 +6,11 @@
+@@ -6,6 +6,13 @@
   * 10 kHz), audio (ALNK0), USB; then the main loop: UI at ~60 frames/s, input polled in between. */
  extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[];
  extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[];
 +#if FM1B_RTLZ
++extern uint32_t _pdtab0[], _pdtab1[], _ramro1[];   /* (OGS 2.2.0, miejsce) .pdtab / .ramro in NOINIT (app.ld), unpacked at boot */
++#define RT_CRC32 st_crc32c                          /* (OGS 2.2.0) its checks with storage.c's table CRC (smaller, faster) */
 +#include "rt_lz.h"                                  /* (OGS 2.1.0) .ram_text packed in the image (tools/build.py rt_lz) */
 +static uint32_t rt_bad;                             /* (OGS 2.1.0) the unpacked RAM code differs from the build's from this KiB
 +                                                     * on (1..): safe mode, RAM CODE n on its screen */
@@ -271,7 +441,288 @@ index dd7cde2..f4d93f9 100644
  
  /* --------------------------------------------------------------- audio --- */
  /* HALF_FRAMES (unity.c, from APP_BLOCK): the I2S half buffer, 256 frames = 5.8 ms at 44.1 kHz by default */
-@@ -722,10 +727,13 @@ static void fm1_fault(const fm1_crash_t *c)
+@@ -235,153 +242,104 @@ static void log_line_send(const char *t)
+     f[n++] = 0xF7;
+     ota_wire_send(f, n);
+ }
++static char *log_cat(char *q, const char *t)       /* (OGS 2.2.0) t at q (the readout's pieces, one copy); the end */
++{
++    while (*t)
++        *q++ = *t++;
++    return q;
++}
++static char *log_hex(char *q, const char *t, uint32_t v)   /* t, then v in 8 hex digits (terminated there); the end */
++{
++    q = log_cat(q, t);
++    hexs(q, v);
++    return q + 8;
++}
++static char *log_byte(char *q, uint32_t v)         /* v's low byte in 2 hex digits, then a space */
++{
++    hexs(q, v << 24);
++    q[2] = ' ';
++    return q + 3;
++}
+ static int log_frame(const uint8_t *p, uint32_t n)
+ {
+     char b[48], *q;
+     int k;
++    uint32_t j;
+     if (n < 3u || p[0] != 0x7Du || p[1] != 0x4Cu || p[2] != 0x47u)
+         return 0;
+     if (fm1_crash.magic == FM1_CRASH_MAGIC) {
+-        const uint32_t v[6] = {fm1_crash.count, fm1_crash.vec, fm1_crash.pc, fm1_crash.rets, fm1_crash.sp,
+-                               fm1_crash.uptime_ms};
+-        static const char *const L[6] = {"crash n ", " vec ", " pc ", " rets ", " sp ", " ms "};
+-        uint32_t i;
+-        q = b;
+-        for (i = 0; i < 3u; i++) {
+-            const char *l = L[i];
+-            while (*l)
+-                *q++ = *l++;
+-            hexs(q, v[i]);
+-            q += 8;
+-        }
+-        *q = 0;
++        q = log_hex(b, "crash n ", fm1_crash.count);
++        q = log_hex(q, " vec ", fm1_crash.vec);
++        log_hex(q, " pc ", fm1_crash.pc);
+         log_line_send(b);
+-        q = b;
+-        for (i = 3; i < 6u; i++) {
+-            const char *l = L[i] + 1;
+-            while (*l)
+-                *q++ = *l++;
+-            hexs(q, v[i]);
+-            q += 8;
+-            *q++ = ' ';
+-        }
+-        *q = 0;
++        q = log_hex(b, "rets ", fm1_crash.rets);
++        q = log_hex(q, " sp ", fm1_crash.sp);
++        q = log_hex(q, " ms ", fm1_crash.uptime_ms);
++        q[0] = ' ';
++        q[1] = 0;
+         log_line_send(b);
+         for (k = (int)FM1_CRASH_CTX_N - 1; k >= 0; k--) {   /* the registers at the last crashes, the oldest first */
+             const fm1_crash_ctx_t *x = &fm1_crash_ctx[(fm1_crash.count - (uint32_t)k) % FM1_CRASH_CTX_N];
+-            uint32_t r, j;
++            uint32_t r;
+             if (x->count != fm1_crash.count - (uint32_t)k || x->count == 0u)
+                 continue;                            /* (not one of them: an older run's, or never written) */
+-            q = b;
+-            for (j = 0; j < 8u; j++)
+-                *q++ = "regs n  "[j];
+-            hexs(q, x->count);
+-            q += 8;
+-            for (j = 0; j < 4u; j++)
+-                *q++ = " pc "[j];
+-            hexs(q, x->pc);
+-            q += 8;
+-            for (j = 0; j < 5u; j++)
+-                *q++ = " usp "[j];
+-            hexs(q, x->usp);
++            q = log_hex(b, "regs n  ", x->count);
++            q = log_hex(q, " pc ", x->pc);
++            log_hex(q, " usp ", x->usp);
+             log_line_send(b);
+             for (r = 0; r < 16u; r += 4u) {
+-                q = b;
+-                *q++ = 'r';
+-                *q++ = (char)('0' + r / 10u);
+-                *q++ = (char)('0' + r % 10u);
+-                for (j = 0; j < 4u; j++) {
+-                    *q++ = ' ';
+-                    hexs(q, x->r[r + j]);
+-                    q += 8;
+-                }
++                b[0] = 'r';
++                b[1] = (char)('0' + r / 10u);
++                b[2] = (char)('0' + r % 10u);
++                for (q = b + 3, j = 0; j < 4u; j++)
++                    q = log_hex(q, " ", x->r[r + j]);
+                 log_line_send(b);
+             }
+         }
+     } else {
+         log_line_send("no crash recorded");
+     }
+-    {   /* the supplies: as the boot loader left them, the raises, and now (raw registers: a broken read shows) */
+-        static const char H[] = "0123456789ABCDEF";
+-        uint8_t v[4] = {rails_boot[0], rails_boot[1], fm1_p33_read(FM1_P3_ANA_CON6), fm1_p33_read(FM1_P3_ANA_CON9)};
+-        char r[40], *q = r;
+-        const char *t = "rails boot ";
+-        uint32_t j;
+-        while (*t)
+-            *q++ = *t++;
+-        for (j = 0; j < 4u; j++) {
+-            if (j == 2u) {
+-                for (t = "now "; *t; )
+-                    *q++ = *t++;
+-            }
+-            *q++ = H[v[j] >> 4];
+-            *q++ = H[v[j] & 15u];
+-            *q++ = ' ';
+-        }
+-        *q++ = 'x';
+-        *q++ = (char)('0' + rails_tries);
+-        *q = 0;
+-        log_line_send(r);
++#if FM1B_RTLZ
++    {   /* (OGS 2.2.0, miejsce) .pdtab in NOINIT RAM: "tables 00000000" = its whole KiBs as fm1_cstart unpacked them, else the first
++         * that differs, from 1 (its CRCs in front of the second stream; .ramro after it is the app's, written at its start) */
++        const uint8_t *const lz = (const uint8_t *)_rt_load;
++        log_hex(b, "tables ", rt_crc_bad(lz + ((uint32_t)lz[0] | (uint32_t)lz[1] << 8 | (uint32_t)lz[2] << 16 | (uint32_t)lz[3] << 24),
++                                         (const uint8_t *)_pdtab0,
++                                         (const uint8_t *)_pdtab0 + (((uintptr_t)_pdtab1 - (uintptr_t)_pdtab0) & ~(uintptr_t)1023u)));
++        log_line_send(b);
+     }
+-    {   /* the power setup as the start found it (fm1_power_stock): "power boot FB 44 A5 C0 fix 0" is M-VAVE's */
+-        static const char H[] = "0123456789ABCDEF";
+-        char r[40], *q = r;
+-        const char *t = "power boot ";
+-        uint32_t j;
+-        while (*t)
+-            *q++ = *t++;
+-        for (j = 0; j < 4u; j++) {
+-            *q++ = H[power_boot[j] >> 4];
+-            *q++ = H[power_boot[j] & 15u];
+-            *q++ = ' ';
+-        }
+-        for (t = "fix "; *t; )
+-            *q++ = *t++;
+-        *q++ = (char)('0' + power_fix);
+-        *q = 0;
+-        log_line_send(r);
++#endif
++    {   /* the supplies: as the boot loader left them, the raises, and now (raw registers: a broken read shows) */
++        const uint32_t now6 = fm1_p33_read(FM1_P3_ANA_CON6), now9 = fm1_p33_read(FM1_P3_ANA_CON9);
++        q = log_byte(log_byte(log_cat(b, "rails boot "), rails_boot[0]), rails_boot[1]);
++        q = log_byte(log_byte(log_cat(q, "now "), now6), now9);
++        q[0] = 'x';
++        q[1] = (char)('0' + rails_tries);
++        q[2] = 0;
++        log_line_send(b);
+     }
+-    {   /* the clock as the boot loader left it, and what the start did (fm1_clock.h): "sys 06" is M-VAVE's 360 MHz */
+-        char r[44];
+-        uint32_t j;
+-        const char *t;
+-        for (j = 0; j < 3u; j++) {
+-            char *q = r;
+-            t = j == 0u ? "clock boot sys " : j == 1u ? "clock pll1 " : "clock pll0 ";
+-            while (*t)
+-                *q++ = *t++;
+-            if (j == 0u) {
+-                hexs(q, clock_boot[0] << 24);
+-                q += 2;
+-                for (t = " mux "; *t; )
+-                    *q++ = *t++;
+-                hexs(q, clock_boot[1]);
+-                q += 8;
+-                for (t = " fix "; *t; )
+-                    *q++ = *t++;
+-                *q++ = clock_fix < 0 ? '-' : ' ';
+-                *q++ = (char)('0' + (clock_fix < 0 ? -clock_fix : clock_fix));
+-            } else {
+-                hexs(q, clock_boot[2u * j]);
+-                q += 8;
+-                *q++ = ' ';
+-                hexs(q, clock_boot[2u * j + 1u]);
+-                q += 8;
+-            }
+-            *q = 0;
+-            log_line_send(r);
+-        }
++    /* the power setup as the start found it (fm1_power_stock): "power boot FB 44 A5 C0 fix 0" is M-VAVE's */
++    for (q = log_cat(b, "power boot "), j = 0; j < 4u; j++)
++        q = log_byte(q, power_boot[j]);
++    q = log_cat(q, "fix ");
++    q[0] = (char)('0' + power_fix);
++    q[1] = 0;
++    log_line_send(b);
++    /* the clock as the boot loader left it, and what the start did (fm1_clock.h): "sys 06" is M-VAVE's 360 MHz */
++    q = log_cat(b, "clock boot sys ");
++    hexs(q, clock_boot[0] << 24);
++    q = log_cat(log_hex(q + 2, " mux ", clock_boot[1]), " fix ");
++    q[0] = clock_fix < 0 ? '-' : ' ';
++    q[1] = (char)('0' + (clock_fix < 0 ? -clock_fix : clock_fix));
++    q[2] = 0;
++    log_line_send(b);
++    for (j = 1; j < 3u; j++) {
++        log_hex(log_hex(b, j == 1u ? "clock pll1 " : "clock pll0 ", clock_boot[2u * j]), " ", clock_boot[2u * j + 1u]);
++        log_line_send(b);
+     }
+     if (wdt_stage) {
+         static const char *const ST[7] = {"?", "?", "Bluetooth", "the app's loop", "USB", "a frame", "input"};
+-        char *q = b;
+-        const char *t = "last watchdog reset in ";
+-        while (*t)
+-            *q++ = *t++;
+-        t = ST[wdt_stage < 7u ? wdt_stage : 0];
+-        while (*t)
+-            *q++ = *t++;
+-        *q = 0;
++        *log_cat(log_cat(b, "last watchdog reset in "), ST[wdt_stage < 7u ? wdt_stage : 0]) = 0;
+         log_line_send(b);
+     }
+     for (k = (int)plat_ble_log_total() - 1; k >= 0; k--) {
+@@ -391,23 +349,10 @@ static int log_frame(const uint8_t *p, uint32_t n)
+     }
+     {
+         extern uint32_t lock_max, lock_from;
+-        static const char *const L[5] = {"gap ", " late ", " tick ", "lock ", " from "};
+-        const uint32_t v[5] = {t5_gap_max, t5_late, t5_run_max, lock_max, lock_from};
+-        uint32_t i;
+-        q = b;
+-        for (i = 0; i < 5u; i++) {
+-            const char *l = L[i];
+-            if (i == 3u) {                           /* two lines: a frame holds ~40 characters */
+-                *q = 0;
+-                log_line_send(b);
+-                q = b;
+-            }
+-            while (*l)
+-                *q++ = *l++;
+-            hexs(q, v[i]);
+-            q += 8;
+-        }
+-        *q = 0;
++        const uint32_t gap = t5_gap_max, late = t5_late, tick = t5_run_max, lmax = lock_max, lfrom = lock_from;
++        log_hex(log_hex(log_hex(b, "gap ", gap), " late ", late), " tick ", tick);
++        log_line_send(b);                            /* two lines: a frame holds ~40 characters */
++        log_hex(log_hex(b, "lock ", lmax), " from ", lfrom);
+         log_line_send(b);
+         t5_gap_max = t5_late = t5_run_max = lock_max = 0;
+     }
+@@ -705,28 +650,30 @@ static void fm1_fault(const fm1_crash_t *c)
+ #endif
+     fm1_audio_stop();
+     lcd_fill(0, 0, 240, 240, RGB(160, 0, 0));
+-    sys_box(0, 8, 240, SYS_S, APP_NAME " CRASH", C_WHITE, 1);
+-    hexs(b, c->vec);
+-    sys_box(10, 40, 220, SYS_S, b, C_WHITE, 0);
+-    hexs(b, c->pc);
+-    sys_box(10, 60, 220, SYS_S, b, C_WHITE, 0);
+-    hexs(b, c->emu);
+-    sys_box(10, 84, 220, SYS_S, b, C_WHITE, 0);
+-    hexs(b, c->dbg);
+-    sys_box(10, 102, 220, SYS_S, b, C_WHITE, 0);
+-    hexs(b, c->rets);
+-    sys_box(10, 120, 220, SYS_S, b, C_WHITE, 0);
++    sys_line(8, APP_NAME " CRASH", C_WHITE);
++    {   /* (OGS 2.2.0) the five words in a loop, the same boxes */
++        static const uint8_t Y[5] = {40, 60, 84, 102, 120};
++        const uint32_t v[5] = {c->vec, c->pc, c->emu, c->dbg, c->rets};
++        uint32_t i;
++        for (i = 0; i < 5u; i++) {
++            hexs(b, v[i]);
++            sys_box(10, Y[i], 220, SYS_S, b, C_WHITE, 0);
++        }
++    }
+     t0 = fm1_ticks();
+     while ((uint32_t)(fm1_ticks() - t0) < 4000u * 1000u * FM1_TICKS_PER_US)
+         ;
      fm1_reboot();
  }
  
@@ -279,15 +730,43 @@ index dd7cde2..f4d93f9 100644
  static void enter_uboot(const char *why)
  {
      fm1_audio_stop();
+-    lcd_fill(0, 0, 240, 240, C_BLACK);
+-    sys_box(0, 110, 240, SYS_S, why, C_WHITE, 1);
 +    lcd_dark = 0;                                   /* OGS 1.6.4: a system screen shows also over SCREEN OFF's black */
-     lcd_fill(0, 0, 240, 240, C_BLACK);
++    sys_clear();
 +    cv_bgc[1] = 0;                                  /* (OGS 2.0.2) the line on black, also with BACKGROUND ON / ALL */
-     sys_box(0, 110, 240, SYS_S, why, C_WHITE, 1);
++    sys_line(110, why, C_WHITE);
      fm1_delay_ms(20);
      usb_detach();
-@@ -759,6 +767,16 @@ static void safe_main(void)
+     fm1_delay_ms(30);
+@@ -743,22 +690,32 @@ static void safe_main(void)
+ {
+     char b[24];
+     uint32_t t0, play, rec;
+-    lcd_fill(0, 0, 240, 240, C_BLACK);
++    sys_clear();
+     sys_box(0, 18, 240, SYS_B, APP_NAME " SAFE MODE", C_HI, 1);
+-    sys_box(0, 52, 240, SYS_S, "IT CRASHED TWICE", C_WHITE, 1);
+-    sys_box(0, 72, 240, SYS_S, "WHILE STARTING.", C_WHITE, 1);
+-    sys_box(0, 102, 240, SYS_S, "NO SOUND. USB IS ON:", C_WHITE, 1);
+-    sys_box(0, 122, 240, SYS_S, "REINSTALL FROM THE", C_WHITE, 1);
+-    sys_box(0, 142, 240, SYS_S, "WEB INSTALLER.", C_WHITE, 1);
+-    sys_box(0, 172, 240, SYS_S, "PLAY: TRY AGAIN", C_HI, 1);
+-    sys_box(0, 190, 240, SYS_S, "REC: UPDATE MODE", C_HI, 1);
++    sys_line(52, "IT CRASHED TWICE", C_WHITE);
++    sys_line(72, "WHILE STARTING.", C_WHITE);
++    sys_line(102, "NO SOUND. USB IS ON:", C_WHITE);
++    sys_line(122, "REINSTALL FROM THE", C_WHITE);
++    sys_line(142, "WEB INSTALLER.", C_WHITE);
++    sys_line(172, "PLAY: TRY AGAIN", C_HI);
++    sys_line(190, "REC: UPDATE MODE", C_HI);
+     if (fm1_crash.magic == FM1_CRASH_MAGIC) {
+         b[0] = 'P';
+         b[1] = 'C';
+         b[2] = ' ';
          hexs(b + 3, fm1_crash.pc);
-         sys_box(0, 208, 240, SYS_S, b, C_GRAY, 1);
+-        sys_box(0, 208, 240, SYS_S, b, C_GRAY, 1);
++        sys_line(208, b, C_GRAY);
      }
 +#if FM1B_RTLZ
 +    if (rt_bad) {                                   /* (OGS 2.1.0) not a crash: the RAM code came out wrong */
@@ -295,14 +774,23 @@ index dd7cde2..f4d93f9 100644
 +        b[1] = 'C';
 +        b[2] = ' ';
 +        hexs(b + 3, rt_bad);
-+        sys_box(0, 52, 240, SYS_S, "RAM CODE BAD", C_WHITE, 1);
-+        sys_box(0, 224, 240, SYS_S, b, C_HI, 1);
++        sys_line(52, "RAM CODE BAD", C_WHITE);
++        sys_line(224, b, C_HI);
 +    }
 +#endif
      fm1_input_init();
      panel_init();
      usb_start();
-@@ -844,7 +862,13 @@ static void fm1_main(void)
+@@ -776,7 +733,7 @@ static void safe_main(void)
+         if ((fm1_in.buttons & play) && fm1_ms - t0 > 500u) {
+             bootguard.failed = 0;                   /* try the app again, from scratch */
+             bootguard.pending = 0;
+-            sys_box(0, 172, 240, SYS_S, "STARTING " APP_NAME "...", C_HI, 1);
++            sys_line(172, "STARTING " APP_NAME "...", C_HI);
+             usb_detach();
+             fm1_delay_ms(30);
+             fm1_reboot();
+@@ -844,7 +801,13 @@ static void fm1_main(void)
                                                       * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
          fm1_clock_read(clock_boot);
          clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
@@ -317,7 +805,29 @@ index dd7cde2..f4d93f9 100644
  #if FM1B_WIFI
          if (flash_ok)
              FL_FAR(fl_uid_ram)(flash_uid);
-@@ -934,11 +958,18 @@ static void fm1_main(void)
+@@ -876,8 +839,8 @@ static void fm1_main(void)
+         b[1] = 'C';
+         b[2] = ' ';
+         hexs(b + 3, fm1_crash.pc);
+-        sys_box(0, 176, 240, SYS_S, "RESTARTED AFTER A CRASH", RGB(255, 80, 60), 1);
+-        sys_box(0, 196, 240, SYS_S, b, C_GRAY, 1);
++        sys_line(176, "RESTARTED AFTER A CRASH", RGB(255, 80, 60));
++        sys_line(196, b, C_GRAY);
+         fm1_wdt_feed();
+         fm1_delay_ms(2500);
+         fm1_wdt_feed();
+@@ -926,6 +889,10 @@ static void fm1_main(void)
+     for (;;) {
+         fm1_wdt_feed();
+         usb_retry(fm1_ms);
++#if FM1B_CPU2
++        if (fm1_ms > 5000u && fm1_cpu1_on && !cpu2_seen.ok)
++            cpu2_seen.ok = 1;                           /* (OGS 2.2.0) its start worked: see cpu2.c cpu2_seen */
++#endif
+         if (fm1_ms > 30000u && bootguard.pending) {     /* a crash or hang in the first 30 s counts */
+             bootguard.pending = 0;
+             bootguard.failed = 0;
+@@ -934,11 +901,18 @@ static void fm1_main(void)
              int32_t a = fm1_an.con || fm1_an.pend ? (int32_t)fm1_an.master : fm1_adc_read(FM1_ADC_MASTER);
              if (a >= 0) {
                  knob += (a * 16 - knob) / 8;
@@ -339,7 +849,7 @@ index dd7cde2..f4d93f9 100644
              batt_t = fm1_ms;
              if (b > 0)
                  batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 16 : b;
-@@ -983,6 +1014,8 @@ static void fm1_main(void)
+@@ -983,6 +957,8 @@ static void fm1_main(void)
          }
          if (usb.uboot_req)
              enter_uboot("UBOOT (USB)");
@@ -348,19 +858,43 @@ index dd7cde2..f4d93f9 100644
  #if FM1B_CDC
          cdc_task();
  #endif
-@@ -1038,8 +1071,15 @@ void fm1_cstart(void)
+@@ -1002,7 +978,7 @@ void fm1_cstart(void)
+ {
+     uint32_t *s, *d, p3, src, wdt;
+ #if FM1B_CPU2
+-    fm1_cpu1_stop();                                /* a second core that a reset left running would read the RAM
++    fm1_cpu1_stop_now();                            /* a second core that a reset left running would read the RAM
+                                                      * cleared below: held (registers only) */
+ #endif
+ #ifdef APP_CSTART
+@@ -1034,12 +1010,28 @@ void fm1_cstart(void)
+     fm1_irq_init();
+     for (d = _bss_start; d < _bss_end; d++)
          *d = 0;
+-    for (d = _pool_start; d < _pool_end; d++)
+-        *d = 0;
      for (s = _data_load, d = _data_start; d < _data_end; s++, d++)
          *d = *s;
 +#if FM1B_RTLZ
-+    rt_bad = rt_crc_bad(rt_unlz((const uint8_t *)_rt_load, (uint8_t *)_rt_start, (const uint8_t *)_rt_end),
-+                        (const uint8_t *)_rt_start, (const uint8_t *)_rt_end);   /* (OGS 2.1.0) packed: unpacked here, then checked */
++    {                                               /* (OGS 2.2.0, miejsce) at _rt_load: where the second stream starts (from
++                                                     * _rt_load, 4 B), .ram_text's stream; the second: .pdtab / .ramro (NOINIT) */
++        const uint8_t *const lz = (const uint8_t *)_rt_load;
++        const uint32_t po = (uint32_t)lz[0] | (uint32_t)lz[1] << 8 | (uint32_t)lz[2] << 16 | (uint32_t)lz[3] << 24;
++        rt_bad = rt_crc_bad(rt_unlz(lz + 4, (uint8_t *)_rt_start, (const uint8_t *)_rt_end, (uint16_t *)_pool_start),
++                            (const uint8_t *)_rt_start, (const uint8_t *)_rt_end);   /* (OGS 2.1.0) packed: unpacked here, then
++                                                     * checked; (OGS 2.2.0) the unpacker's probabilities in the pool, cleared below */
++        if (!rt_bad && (uintptr_t)_ramro1 > (uintptr_t)_pdtab0)
++            rt_bad = rt_crc_bad(rt_unlz(lz + po, (uint8_t *)_pdtab0, (const uint8_t *)_ramro1, (uint16_t *)_pool_start),
++                                (const uint8_t *)_pdtab0, (const uint8_t *)_ramro1) << 8;   /* RAM CODE n00: the tables */
++    }
 +    if (rt_bad)
 +        p3 |= 1u << 8;                              /* not what was built: safe mode (USB, no sound), never run it */
 +#else
      for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++)
          *d = *s;
 +#endif
++    for (d = _pool_start; d < _pool_end; d++)
++        *d = 0;
      fm1_mailbox_clear();
      fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
      safe_mode = (uint8_t)(p3 >> 8);
@@ -465,6 +999,53 @@ index b5b3642..89ee719 100644
  }
  
  static void uart_midi_poll(void) { uart_midi_take(fm1_uart1_rx_take()); }   /* TIMER5, outside the render */
+diff --git a/device/panel.c b/device/panel.c
+index 81894ea..23cf891 100644
+--- a/device/panel.c
++++ b/device/panel.c
+@@ -49,9 +49,9 @@ static void panel_setup(void)
+ {
+     uint32_t i, used = 0, t0 = fm1_ms;
+     const panel_t old = panel;
+-    lcd_fill(0, 0, 240, 240, C_BLACK);
+-    sys_box(0, 10, 240, SYS_S, "HARDWARE CALIBRATION", C_WHITE, 1);
+-    sys_box(0, 30, 240, SYS_S, "TEACH EACH BUTTON AND KNOB", C_GRAY, 1);
++    sys_clear();
++    sys_line(10, "HARDWARE CALIBRATION", C_WHITE);
++    sys_line(30, "TEACH EACH BUTTON AND KNOB", C_GRAY);
+     while (fm1_in.buttons) {
+         fm1_wdt_feed();
+         if (fm1_ms - t0 > SETUP_IDLE_MS)
+@@ -60,7 +60,7 @@ static void panel_setup(void)
+     fm1_input_edges(0);
+     for (i = 0; i < NB; i++) {
+         uint32_t p = 0, id;
+-        sys_box(0, 80, 240, SYS_S, "PRESS", C_GRAY, 1);
++        sys_line(80, "PRESS", C_GRAY);
+         sys_box(0, 100, 240, SYS_BIG, B_NAME[i], C_WHITE, 1);
+         t0 = fm1_ms;
+         while (!(p & ~used)) {
+@@ -79,7 +79,7 @@ static void panel_setup(void)
+     for (i = 0; i < NE; i++) {
+         uint32_t e;
+         int32_t st = 0;
+-        sys_box(0, 80, 240, SYS_S, "TURN RIGHT", C_GRAY, 1);
++        sys_line(80, "TURN RIGHT", C_GRAY);
+         sys_box(0, 100, 240, SYS_BIG, E_NAME[i], C_WHITE, 1);
+         for (e = 0; e < 7u; e++)
+             fm1_enc_take(e);
+@@ -102,9 +102,9 @@ static void panel_setup(void)
+     }
+     panel.magic = PANEL_MAGIC;
+     plat_store_save(OBJ_PANEL, &panel, sizeof panel);
+-    lcd_fill(0, 0, 240, 240, C_BLACK);
++    sys_clear();
+     return;
+ timeout:
+     panel = old;
+-    lcd_fill(0, 0, 240, 240, C_BLACK);
++    sys_clear();
+ }
 diff --git a/device/plat_fm1.c b/device/plat_fm1.c
 index 9d462de..d97a6d9 100644
 --- a/device/plat_fm1.c
@@ -570,174 +1151,212 @@ index 9d462de..d97a6d9 100644
  uint32_t plat_cpu_pct(void) { return audio_cpu_pct; }
 diff --git a/device/rt_lz.h b/device/rt_lz.h
 new file mode 100644
-index 0000000..259c66f
+index 0000000..4ba9240
 --- /dev/null
 +++ b/device/rt_lz.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,200 @@
 +/* SPDX-License-Identifier: MPL-2.0
 + * Copyright (C) 2026 Mike Johnson Beats */
-+/* (OGS 2.1.0) .ram_text packed at its load address (tools/build.py rt_lz, fm1.toml ram_text_lz) as a raw deflate stream (RFC 1951:
-+ * stored, fixed and dynamic Huffman blocks; the window is the section itself), unpacked at boot, before anything runs from RAM; the
-+ * output never goes past the end. Written here from the format's description: canonical Huffman codes read bit by bit (counts per
-+ * length, symbols in code order), tables on the stack (~1 KB; the boot has plenty). The stream is the build's own and
-+ * tools/build.py checks this very code on the host against the section, byte for byte, before the image is made — so no error paths.
-+ * (Was LZ4-style tokens: 29.6 KB -> 21.8 KB; deflate: ~18.1 KB.)
-+ * After the stream: a CRC-32 (IEEE, as zlib's) of every 1 KiB of the section, the last one shorter, low byte first: rt_crc_bad
-+ * checks what was unpacked on the device (main_fm1.c: a difference = safe mode, RAM CODE n on its screen, instead of running it). */
++/* (OGS 2.1.0) .ram_text packed at its load address (tools/build.py rt_lz, fm1.toml ram_text_lz), unpacked at boot, before anything
++ * runs from RAM; the output never goes past the end. The stream is the build's own and tools/build.py checks this very code on the
++ * host against the section, byte for byte, before the image is made — so no error paths.
++ * (Was LZ4-style tokens: 29.6 KB -> 21.8 KB; deflate: ~18.1 KB, then 21.6 KB for 35.6 KB.) (OGS 2.2.0) LZMA (Igor Pavlov's LZ77 with
++ * a binary range coder; its encoder: Python's lzma, a raw LZMA1 stream, lc 0 / lp 1 / pb 1: pi32v2's instructions are 2-byte
++ * aligned), written here from the format: 35.6 KB -> 19.2 KB, ~2.4 KB less than deflate. Its probabilities (RT_NPROB x 2 B, ~5 KB)
++ * live in scratch the caller gives (main_fm1.c: the pool's start, before the pool is cleared).
++ * In front of the stream: a CRC-32 (IEEE, as zlib's) of every 1 KiB of the section, the last one shorter, low byte first (rt_unlz
++ * returns where they are): rt_crc_bad checks what was unpacked on the device (main_fm1.c: a difference = safe mode, RAM CODE n on its
++ * screen, instead of running it). */
 +#pragma once
 +#include <stdint.h>
 +
++#define RT_LP 1u                                /* the literal's context: the position's low bit (lc 0: not the byte before) */
++#define RT_PB 1u                                /* the position bits of the other contexts */
++#define RT_MATCH 0u                             /* the probabilities, by context: a match or a literal [state][position] */
++#define RT_REP (RT_MATCH + (12u << RT_PB))      /* a repeated distance [state] */
++#define RT_REPG0 (RT_REP + 12u)                 /*   the last one [state] */
++#define RT_REPG1 (RT_REPG0 + 12u)               /*   the one before [state] */
++#define RT_REPG2 (RT_REPG1 + 12u)               /*   the third [state] */
++#define RT_REP0L (RT_REPG2 + 12u)               /*   the last one, longer than one byte [state][position] */
++#define RT_SLOT (RT_REP0L + (12u << RT_PB))     /* a distance's slot [length up to 3][64] */
++#define RT_SPEC (RT_SLOT + 256u)                /* its low bits, slots 4..13 */
++#define RT_ALIGN (RT_SPEC + 114u)               /* its 4 lowest bits, slots 14 on */
++#define RT_LENC (RT_ALIGN + 16u)                /* a match's length: 2 choices, [position][8] low, [position][8] mid, [256] high */
++#define RT_LENN (2u + (16u << RT_PB) + 256u)
++#define RT_RLEN (RT_LENC + RT_LENN)             /* a repeat's length, the same */
++#define RT_LIT (RT_RLEN + RT_LENN)              /* literals [position][0x300] */
++#define RT_NPROB (RT_LIT + (0x300u << RT_LP))
++
 +typedef struct {
 +    const uint8_t *s;
-+    uint32_t bit, cnt;
-+} rt_in_t;
++    uint32_t range, code;
++    uint16_t *p;
++} rt_rc_t;
 +
-+static uint32_t rt_bits(rt_in_t *in, uint32_t n)   /* n bits, first bit lowest (RFC 1951 3.1.1) */
++static uint32_t rt_bit(rt_rc_t *r, uint32_t i)  /* one bit by probability p[i] (of a 0, /2048), then p[i] towards it */
 +{
-+    uint32_t v = in->bit;
-+    while (in->cnt < n) {
-+        v |= (uint32_t)*in->s++ << in->cnt;
-+        in->cnt += 8u;
++    uint16_t *const p = r->p + i;
++    uint32_t b;
++    if (r->range < 0x1000000u) {
++        r->range <<= 8;
++        r->code = r->code << 8 | *r->s++;
 +    }
-+    in->bit = v >> n;
-+    in->cnt -= n;
-+    return v & ((1u << n) - 1u);
-+}
-+
-+static uint32_t rt_sym(rt_in_t *in, const uint16_t *count, const uint16_t *sym)   /* one Huffman symbol, code bits first bit highest */
-+{
-+    uint32_t code = 0, first = 0, index = 0, len;
-+    for (len = 1; len < 16u; len++) {
-+        code |= rt_bits(in, 1);
-+        if (code < first + count[len])
-+            return sym[index + (code - first)];
-+        index += count[len];
-+        first = (first + count[len]) << 1;
-+        code <<= 1;
++    b = (r->range >> 11) * *p;
++    if (r->code < b) {
++        r->range = b;
++        *p = (uint16_t)(*p + ((2048u - *p) >> 5));
++        return 0;
 +    }
-+    return 0;                                   /* (never: the build checks the stream) */
++    r->range -= b;
++    r->code -= b;
++    *p = (uint16_t)(*p - (*p >> 5));
++    return 1;
 +}
 +
-+static void rt_build(uint16_t *count, uint16_t *sym, const uint8_t *len, uint32_t n)   /* canonical code from the lengths */
++static uint32_t rt_tree(rt_rc_t *r, uint32_t i, uint32_t n)   /* n bits, the highest first, the tree's nodes from p[i + 1] */
 +{
-+    uint16_t offs[16];
-+    uint32_t i;
-+    for (i = 0; i < 16u; i++)
-+        count[i] = 0;
-+    for (i = 0; i < n; i++)
-+        count[len[i]]++;
-+    count[0] = 0;
-+    offs[1] = 0;
-+    for (i = 1; i < 15u; i++)
-+        offs[i + 1u] = (uint16_t)(offs[i] + count[i]);
-+    for (i = 0; i < n; i++)
-+        if (len[i])
-+            sym[offs[len[i]]++] = (uint16_t)i;
++    uint32_t m = 1, k;
++    for (k = 0; k < n; k++)
++        m = m << 1 | rt_bit(r, i + m);
++    return m - (1u << n);
 +}
 +
-+static const uint8_t *rt_unlz(const uint8_t *s, uint8_t *d, const uint8_t *e)   /* the stream's end (the CRCs follow) */
++static uint32_t rt_rtree(rt_rc_t *r, uint32_t i, uint32_t n)  /* n bits, the lowest first (a reversed tree) */
 +{
-+    static const uint16_t LB[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195,
-+                                    227, 258};
-+    static const uint16_t DB[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073,
-+                                    4097, 6145, 8193, 12289, 16385, 24577};
-+    static const uint8_t LX[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-+    static const uint8_t ORD[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
-+    rt_in_t in = {s, 0, 0};
-+    uint16_t lc[16], ls[288], dc[16], ds[30];
-+    uint8_t len[320];
-+    uint32_t last, i, n, x;
-+    do {
-+        last = rt_bits(&in, 1);
-+        x = rt_bits(&in, 2);
-+        if (x == 0u) {                          /* stored: to the byte, LEN, NLEN, the bytes */
-+            in.bit = in.cnt = 0;
-+            n = (uint32_t)in.s[0] | (uint32_t)in.s[1] << 8;
-+            in.s += 4;
-+            while (n-- && d < e)
-+                *d++ = *in.s++;
++    uint32_t m = 1, v = 0, k, b;
++    for (k = 0; k < n; k++) {
++        b = rt_bit(r, i + m);
++        m = m << 1 | b;
++        v |= b << k;
++    }
++    return v;
++}
++
++static uint32_t rt_len(rt_rc_t *r, uint32_t i, uint32_t ps)   /* a length, less 2 */
++{
++    if (!rt_bit(r, i))
++        return rt_tree(r, i + 2u + (ps << 3), 3);
++    if (!rt_bit(r, i + 1u))
++        return 8u + rt_tree(r, i + 2u + (8u << RT_PB) + (ps << 3), 3);
++    return 16u + rt_tree(r, i + 2u + (16u << RT_PB), 8);
++}
++
++static const uint8_t *rt_unlz(const uint8_t *s, uint8_t *d, const uint8_t *e, uint16_t *scratch)   /* the CRCs (in front) */
++{
++    uint8_t *const d0 = d;
++    rt_rc_t r;
++    uint32_t i, st = 0, rep0 = 1, rep1 = 1, rep2 = 1, rep3 = 1, n, x;
++    r.s = s + 4u * (((uint32_t)(e - d) + 1023u) >> 10) + 5u;
++    r.code = (uint32_t)r.s[-4] << 24 | (uint32_t)r.s[-3] << 16 | (uint32_t)r.s[-2] << 8 | r.s[-1];   /* (its first byte: 0) */
++    r.range = 0xFFFFFFFFu;
++    r.p = scratch;
++    for (i = 0; i < RT_NPROB; i++)
++        scratch[i] = 1024;
++    while (d < e) {
++        const uint32_t ps = (uint32_t)(d - d0) & ((1u << RT_PB) - 1u);
++        if (!rt_bit(&r, RT_MATCH + (st << RT_PB) + ps)) {   /* a literal; after a match, by its byte at rep0 while they agree */
++            uint32_t sym = 1, off = st < 7u ? 0u : 0x100u, mb = st < 7u ? 0u : d[-(int32_t)rep0], bit, b;
++            const uint32_t lit = RT_LIT + 0x300u * ((uint32_t)(d - d0) & ((1u << RT_LP) - 1u));
++            do {
++                mb <<= 1;
++                bit = mb & off;
++                b = rt_bit(&r, lit + off + bit + sym);
++                sym = sym << 1 | b;
++                off &= b ? bit : ~bit;
++            } while (sym < 0x100u);
++            *d++ = (uint8_t)sym;
++            st = st < 4u ? 0u : st < 10u ? st - 3u : st - 6u;
 +            continue;
 +        }
-+        if (x == 1u) {                          /* fixed codes */
-+            for (i = 0; i < 288u; i++)
-+                len[i] = (uint8_t)(i < 144u ? 8u : i < 256u ? 9u : i < 280u ? 7u : 8u);
-+            for (; i < 318u; i++)
-+                len[i] = 5;
-+            n = 288;
-+            x = 30;
-+        } else {                                /* dynamic codes: lengths of the code lengths, then both tables' lengths */
-+            n = rt_bits(&in, 5) + 257u;
-+            x = rt_bits(&in, 5) + 1u;
-+            {
-+                const uint32_t nc = rt_bits(&in, 4) + 4u;
-+                for (i = 0; i < 19u; i++)
-+                    len[ORD[i]] = (uint8_t)(i < nc ? rt_bits(&in, 3) : 0u);
-+            }
-+            rt_build(lc, ls, len, 19);
-+            for (i = 0; i < n + x;) {
-+                uint32_t y = rt_sym(&in, lc, ls), r;
-+                uint8_t v = 0;
-+                if (y < 16u) {
-+                    len[i++] = (uint8_t)y;
++        if (rt_bit(&r, RT_REP + st)) {                   /* a distance used before */
++            if (!rt_bit(&r, RT_REPG0 + st)) {
++                if (!rt_bit(&r, RT_REP0L + (st << RT_PB) + ps)) {   /* one byte from the last one */
++                    st = st < 7u ? 9u : 11u;
++                    *d = d[-(int32_t)rep0];
++                    d++;
 +                    continue;
 +                }
-+                if (y == 16u) {
-+                    v = len[i - 1u];
-+                    r = 3u + rt_bits(&in, 2);
++            } else {
++                if (!rt_bit(&r, RT_REPG1 + st)) {
++                    x = rep1;
 +                } else {
-+                    r = y == 17u ? 3u + rt_bits(&in, 3) : 11u + rt_bits(&in, 7);
++                    if (!rt_bit(&r, RT_REPG2 + st)) {
++                        x = rep2;
++                    } else {
++                        x = rep3;
++                        rep3 = rep2;
++                    }
++                    rep2 = rep1;
 +                }
-+                while (r--)
-+                    len[i++] = v;
++                rep1 = rep0;
++                rep0 = x;
 +            }
-+            for (i = x; i--;)                   /* (distance lengths moved behind 288: from the end, they may overlap) */
-+                len[288u + i] = len[n + i];
++            n = rt_len(&r, RT_RLEN, ps);
++            st = st < 7u ? 8u : 11u;
++        } else {                                         /* a new distance: the length, then the slot and its bits */
++            rep3 = rep2;
++            rep2 = rep1;
++            rep1 = rep0;
++            n = rt_len(&r, RT_LENC, ps);
++            st = st < 7u ? 7u : 10u;
++            x = rt_tree(&r, RT_SLOT + ((n < 3u ? n : 3u) << 6), 6);
++            if (x >= 4u) {
++                const uint32_t nd = (x >> 1) - 1u;
++                const uint32_t slot = x;
++                x = (2u | (x & 1u)) << nd;
++                if (slot < 14u) {
++                    x += rt_rtree(&r, RT_SPEC + x - slot - 1u, nd);
++                } else {
++                    for (i = nd - 4u; i--;) {            /* the middle bits at even odds */
++                        if (r.range < 0x1000000u) {
++                            r.range <<= 8;
++                            r.code = r.code << 8 | *r.s++;
++                        }
++                        r.range >>= 1;
++                        if (r.code >= r.range) {
++                            r.code -= r.range;
++                            x += 16u << i;
++                        }
++                    }
++                    x += rt_rtree(&r, RT_ALIGN, 4);
++                }
++            }
++            rep0 = x + 1u;
 +        }
-+        rt_build(lc, ls, len, n);
-+        rt_build(dc, ds, len + 288, x);
-+        for (;;) {                              /* literals and back references to the end of the block */
-+            uint32_t y = rt_sym(&in, lc, ls);
-+            if (y < 256u) {
-+                if (d < e)
-+                    *d++ = (uint8_t)y;
-+                continue;
-+            }
-+            if (y == 256u)
-+                break;
-+            y -= 257u;
-+            n = LB[y] + rt_bits(&in, LX[y]);
-+            y = rt_sym(&in, dc, ds);
-+            {
-+                const uint8_t *q = d - (DB[y] + rt_bits(&in, y < 4u ? 0u : (y >> 1) - 1u));
-+                while (n-- && d < e)
-+                    *d++ = *q++;
-+            }
-+        }
-+    } while (!last);
-+    return in.s;
++        for (n += 2u; n-- && d < e; d++)
++            *d = d[-(int32_t)rep0];
++    }
++    return s;
 +}
 +
 +static uint32_t rt_crc_bad(const uint8_t *t, const uint8_t *d, const uint8_t *e)   /* 0: as built; else the first 1 KiB that
 +                                                                                  * differs, from 1 */
 +{
-+    uint32_t k = 0, c, n, j;
++    uint32_t k = 0, c, n;
 +    while (d < e) {
-+        c = 0xFFFFFFFFu;
 +        n = (uint32_t)(e - d) < 1024u ? (uint32_t)(e - d) : 1024u;
++#ifdef RT_CRC32                                 /* (OGS 2.2.0) the firmware's own zlib CRC-32 (main_fm1.c: storage.c st_crc32c) */
++        c = RT_CRC32(0u, d, n);
++        d += n;
++#else
++        c = 0xFFFFFFFFu;
 +        while (n--) {
++            uint32_t j;
 +            c ^= *d++;
 +            for (j = 0; j < 8u; j++)
 +                c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1u)));
 +        }
++        c ^= 0xFFFFFFFFu;
++#endif
 +        k++;
-+        if ((c ^ 0xFFFFFFFFu) != ((uint32_t)t[0] | (uint32_t)t[1] << 8 | (uint32_t)t[2] << 16 | (uint32_t)t[3] << 24))
++        if (c != ((uint32_t)t[0] | (uint32_t)t[1] << 8 | (uint32_t)t[2] << 16 | (uint32_t)t[3] << 24))
 +            return k;
 +        t += 4;
 +    }
 +    return 0;
 +}
 diff --git a/device/storage.c b/device/storage.c
-index 151a650..1baa972 100644
+index 151a650..31ea65e 100644
 --- a/device/storage.c
 +++ b/device/storage.c
 @@ -18,8 +18,9 @@
@@ -752,7 +1371,32 @@ index 151a650..1baa972 100644
  typedef struct {
      uint32_t magic;
      uint16_t type, slot;
-@@ -132,18 +133,13 @@ static int st_load_head(uint32_t obj, void *dst, uint32_t n)
+@@ -31,13 +32,14 @@ static int st_read(uint32_t off, void *dst, uint32_t n);
+ static int st_erase(uint32_t off);
+ static int st_prog(uint32_t off, const void *src, uint32_t n);
+ 
+-static uint32_t st_crc32(const void *p, uint32_t n)   /* zlib CRC-32, 4 bits per step */
++static uint32_t st_crc32c(uint32_t c, const void *p, uint32_t n)   /* zlib's crc32(c, p, n), 4 bits per step: chains;
++                                                                  * (OGS 2.2.0) backup.c's bu_crc too (one table) */
+ {
+     static const uint32_t T[16] = {
+         0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
+         0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
+     const uint8_t *b = p;
+-    uint32_t c = 0xFFFFFFFFu;
++    c = ~c;
+     while (n--) {
+         c ^= *b++;
+         c = (c >> 4) ^ T[c & 15u];
+@@ -45,6 +47,7 @@ static uint32_t st_crc32(const void *p, uint32_t n)   /* zlib CRC-32, 4 bits per
+     }
+     return ~c;
+ }
++static uint32_t st_crc32(const void *p, uint32_t n) { return st_crc32c(0, p, n); }   /* zlib CRC-32 */
+ 
+ static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy A (0) / B (1) */
+ {
+@@ -132,18 +135,13 @@ static int st_load_head(uint32_t obj, void *dst, uint32_t n)
      return (int)n;
  }
  
@@ -776,7 +1420,7 @@ index 151a650..1baa972 100644
      if ((rc = st_erase(base)) != 0)
          return rc;
      for (off = 0; off < len; off += 256u) {
-@@ -169,3 +165,34 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
+@@ -169,3 +167,34 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
      }
      return 0;
  }
@@ -811,11 +1455,42 @@ index 151a650..1baa972 100644
 +        st_buf[off + i] = ((const uint8_t *)src)[i];
 +    return st_commit(obj, len, cur, cur < 0 ? 0u : h.seq);
 +}
+diff --git a/device/sys_text.c b/device/sys_text.c
+index 7f5e015..b4d01a3 100644
+--- a/device/sys_text.c
++++ b/device/sys_text.c
+@@ -33,3 +33,6 @@ static void sys_box(uint32_t x, uint32_t y, uint32_t w, int face, const char *s,
+     cv_blit(x, y);
+     lcd_sync();
+ }
++/* (OGS 2.2.0) the usual box: a body line across the screen, centred (one call of three arguments at ~30 places) */
++static __attribute__((noinline)) void sys_line(uint32_t y, const char *s, uint16_t c) { sys_box(0, y, 240, SYS_S, s, c, 1); }
++static __attribute__((noinline)) void sys_clear(void) { lcd_fill(0, 0, 240, 240, C_BLACK); }   /* (OGS 2.2.0) the screen black */
 diff --git a/device/unity.c b/device/unity.c
-index 512374b..646c0f8 100644
+index 512374b..4fc85c9 100644
 --- a/device/unity.c
 +++ b/device/unity.c
-@@ -112,6 +112,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
+@@ -27,6 +27,8 @@
+  *   FM1B_BACKUP 0           backup and restore of the app's objects over USB (fm1.toml backup = true: backup.c)
+  *   FM1B_CPU2 0             the second core (fm1.toml cpu2 = true: cpu2.c, felucca-bsp's fm1_cpu1.h) */
+ #include <stdint.h>
++#define FM1_CPU1_STOP_CALL 1              /* (OGS 2.2.0) fm1_cpu1_stop.h: one called copy (the start and the fault handler
++                                          * keep theirs inlined); the update loader inlines it as before */
+ #include "plat.h"
+ #include "app.h"                  /* first: the scan's hooks below may call the app */
+ #ifdef APP_TOUCH
+@@ -53,6 +55,10 @@
+ #if FM1B_WIFI
+ #define FL_UID 1                          /* the flash's unique ID: the WiFi MAC (plat_chip_uid) */
+ #endif
++#define FL_NO_STATUS 1                    /* (OGS 2.2.0) without fl_status_ram: nothing here calls it (364 B of RAM code; the
++                                           * update loader, which includes fm1_flash.h on its own, keeps it) */
++#define FL_RAM_CALLS 1                    /* (OGS 2.2.0) the erase / program / JEDEC entry points call one RAM copy of each
++                                           * helper (fm1_flash.h; ~4 KB less RAM code); the loader inlines them as before */
+ #include "fm1_flash.h"
+ #include "fm1_xip.h"
+ #include "fm1_perf.h"
+@@ -112,6 +118,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
  #endif
  #define FELUCCA_MIRROR FM1B_MIRROR /* usb.c's ring for mirror.c's frames */
  #define SXQ 128u                  /* the SysEx send ring, in packets: a whole screen-reader SAY (ANN_MAX + 9 bytes) */
@@ -825,7 +1500,7 @@ index 512374b..646c0f8 100644
  #include "usb.c"
  #ifndef FM1B_TRS
  #define FM1B_TRS 1
-@@ -121,6 +124,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
+@@ -121,6 +130,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
  #endif
  
  static uint8_t flash_ok;          /* JEDEC id matched at boot */
@@ -833,7 +1508,7 @@ index 512374b..646c0f8 100644
  #if FM1B_WIFI
  static uint8_t flash_uid[16];     /* the flash's factory unique ID (plat_chip_uid), read at boot */
  #endif
-@@ -140,20 +144,82 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
+@@ -140,20 +150,82 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
      }
      return 0;
  }
@@ -926,22 +1601,60 @@ index 512374b..646c0f8 100644
  #include "storage.c"
  
  struct bootguard_s { uint32_t magic, failed, pending; };
-@@ -180,6 +246,7 @@ static int ota_fread(uint32_t off, void *p, uint32_t n) { return st_read(off, p,
+@@ -180,13 +252,14 @@ static int ota_fread(uint32_t off, void *p, uint32_t n) { return st_read(off, p,
  static void ota_show(uint32_t step, int32_t code)
  {
      static const char *const STEP[] = {"", "PACKAGE", "CHECK HEAD", "LOADER", "CONFIRM", "RESTART"};
+-    lcd_fill(0, 0, 240, 240, C_BLACK);
+-    sys_box(0, 92, 240, SYS_S, "UPDATE", C_WHITE, 1);
 +    lcd_dark = 0;                                   /* OGS 1.6.4: a system screen shows also over SCREEN OFF's black */
-     lcd_fill(0, 0, 240, 240, C_BLACK);
-     sys_box(0, 92, 240, SYS_S, "UPDATE", C_WHITE, 1);
++    sys_clear();
++    sys_line(92, "UPDATE", C_WHITE);
      if (step < 9u) {
-@@ -284,6 +351,7 @@ static int rs_note(uint32_t addr)                   /* (past the question: no se
+-        sys_box(0, 124, 240, SYS_S, STEP[step < 6u ? step : 0], C_HI, 1);
++        sys_line(124, STEP[step < 6u ? step : 0], C_HI);
+         return;
+     }
+-    sys_box(0, 124, 240, SYS_S, code == 1 ? "DRY RUN OK" : "FAILED", C_HI, 1);
++    sys_line(124, code == 1 ? "DRY RUN OK" : "FAILED", C_HI);
+     fm1_delay_ms(1500);
+ }
+ static void radio_clean_exit(void);
+@@ -284,10 +357,11 @@ static int rs_note(uint32_t addr)                   /* (past the question: no se
  static int rs_playing(void) { return app_backup_playing() != 0; }
  static void rs_screen(const char *a, const char *b)
  {
+-    lcd_fill(0, 0, 240, 240, C_BLACK);
+-    sys_box(0, 92, 240, SYS_S, a, C_WHITE, 1);
 +    lcd_dark = 0;                                   /* OGS 1.6.4: a system screen shows also over SCREEN OFF's black */
-     lcd_fill(0, 0, 240, 240, C_BLACK);
-     sys_box(0, 92, 240, SYS_S, a, C_WHITE, 1);
++    sys_clear();
++    sys_line(92, a, C_WHITE);
      if (b)
+-        sys_box(0, 124, 240, SYS_S, b, C_HI, 1);
++        sys_line(124, b, C_HI);
+ }
+ static void rs_begin(void)                          /* a backup is coming: patient now (5 s a read, 2 min in all) */
+ {
+@@ -307,15 +381,15 @@ static void rs_show(uint32_t pct)
+     b[i++] = '%';
+     b[i] = 0;
+     if (!pct)
+-        lcd_fill(0, 0, 240, 240, C_BLACK);
+-    sys_box(0, 92, 240, SYS_S, "RESTORE", C_WHITE, 1);
+-    sys_box(0, 124, 240, SYS_S, b, C_HI, 1);
++        sys_clear();
++    sys_line(92, "RESTORE", C_WHITE);
++    sys_line(124, b, C_HI);
+ }
+ static int rs_ask(void)                             /* SEL yes, HOME no; playing or 60 s: no. The hand's buttons only */
+ {
+     uint32_t t0 = fm1_ms, was = plat_buttons() & ~mirror_in_buttons() & ~remote.btn;
+     rs_screen("RESTORE FROM USB?", "SEL yes   HOME no");
+-    sys_box(0, 156, 240, SYS_S, APP_BACKUP_WHAT, C_GRAY, 1);
++    sys_line(156, APP_BACKUP_WHAT, C_GRAY);
+     ann_say("Restore from USB? It " APP_BACKUP_WHAT ". SEL: yes. HOME: no.", 0, ANN_NOW | ANN_KEEP);
+     while (fm1_ms - t0 < 60000u) {
+         uint32_t b = plat_buttons() & ~mirror_in_buttons() & ~remote.btn, down = b & ~was;
 diff --git a/host/plat_host.c b/host/plat_host.c
 index 85620fd..f3a3e8a 100644
 --- a/host/plat_host.c
@@ -1079,9 +1792,18 @@ index 82c69b3..56ce6c2 100644
      sn_cfg.d_floor = TOUCH_FIRM;
      sn_cfg.d_at_range = 64;
 diff --git a/tools/build.py b/tools/build.py
-index 9a8e9f2..576d3de 100644
+index 9a8e9f2..b3de848 100755
 --- a/tools/build.py
 +++ b/tools/build.py
+@@ -43,7 +43,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
+   mirror = true              the screen and panel mirrored over USB (FM1B_MIRROR: device/mirror.c; web/mirror/,
+                              tools/fm1_mirror.py), the panel played from the host; FM1B_MIRROR=1 in the environment
+                              builds it in whatever fm1.toml says (an app's demo build), FM1B_POOL_SPARE=N the
+-                             pool spare the build insists on (8192 B; a demo build may spend it)
++                             pool spare the build insists on (8192 B, (OGS 2.2.0) 4096 B; a demo build may spend it)
+   backup = true              backup and restore of the app's saved objects over USB (FM1B_BACKUP: device/backup.c;
+                              tools/fm1_backup.py); app.h gives APP_BACKUP_OBJS, _MAGIC, _VERSION and the app_backup_* hooks
+   cpu2 = true                the second core (FM1B_CPU2: device/cpu2.c, plat_cpu2_* in plat.h, on felucca-bsp's
 @@ -124,6 +124,7 @@ PRODUCT = None                      # package identity (fm1.toml id_prefix; see
  VERSION = None                      # APP_VERSION for release builds (default: "DEV", device/unity.c)
  BLE = False                         # fm1.toml ble = true, unless --no-ble
@@ -1128,11 +1850,30 @@ index 9a8e9f2..576d3de 100644
      elf = OUT / (NAME + ".elf")
      # unreferenced functions (each in its own section: -ffunction-sections) are dropped: the DSP keeps
      # mono reference paths for the host tests that the firmware no longer calls. The BT libraries are LTO
-@@ -622,12 +635,24 @@ def build_app():
+@@ -609,11 +622,12 @@ def build_app():
+     ld = SRC / "device" / ("app_wifi.ld" if WIFI else "app.ld")
+     tc("pi32v2/bin/ld", *lto, "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
+        *b_libs, "-o", elf)
+-    for sect in ("text.bin", "data.bin", "ramtext.bin"):
++    for sect in ("text.bin", "data.bin", "ramtext.bin", "pdtab.bin"):
+         (OUT / sect).unlink(missing_ok=True)
+     *_, syms, dis, rt = tc_all(("common/bin/objcopy", "-O", "binary", "-j", ".text", elf, OUT / "text.bin"),
+                                ("common/bin/objcopy", "-O", "binary", "-j", ".data", elf, OUT / "data.bin"),
+                                ("common/bin/objcopy", "-O", "binary", "-j", ".ram_text", elf, OUT / "ramtext.bin"),
++                               ("common/bin/objcopy", "-O", "binary", "-j", ".pdtab", elf, OUT / "pdtab.bin"),
+                                ("common/bin/objdump", "-t", elf),
+                                ("common/bin/objdump", "-d", f"-mcpu={CPU}", elf),
+                                ("common/bin/objdump", "-d", f"-mcpu={CPU}", "-j", ".ram_text", elf))
+@@ -622,22 +636,260 @@ def build_app():
      def symv(name):
          return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
      img = bytearray((OUT / "text.bin").read_bytes())
 -    # .ram_text and .data follow .text at their load addresses; crt0 copies them by words
++    # (OGS 2.2.0, miejsce) .pdtab (filled here) and .ramro: NOINIT RAM (app.ld), packed after the presets as a second stream
++    pdt = bytearray((OUT / "pdtab.bin").read_bytes()) if (OUT / "pdtab.bin").exists() else bytearray()
++    if pdt and not RTLZ:
++        raise SystemExit("pdtab: .pdtab / .ramro in RAM need fm1.toml ram_text_lz (packed, unpacked at boot)")
++    pz = pdtab(img, syms, symv, elf, pdt, symv("_pdtab0"))
 +    # .ram_text and .data follow .text at their load addresses; crt0 copies them by words; (OGS 2.1.0) in address order, .ram_text
 +    # packed (fm1.toml ram_text_lz): last in the image (app.ld), unpacked at boot (device/rt_lz.h)
 +    parts = []
@@ -1145,7 +1886,7 @@ index 9a8e9f2..576d3de 100644
 +            packed = rt_lz(blob)
 +            rt_check(blob, packed)
 +            print(f"ram_text {len(blob)} B packed to {len(packed)} B")
-+            blob = packed
++            blob = b"\0\0\0\0" + packed           # (OGS 2.2.0) in front: where the second stream starts (main_fm1.c), below
 +        parts.append((load, lname, blob))
 +    parts.sort()
 +    if RTLZ and parts[-1][1] != "_rt_load":
@@ -1154,28 +1895,213 @@ index 9a8e9f2..576d3de 100644
          if blob:
              if load - APP_XIP < len(img):
                  raise SystemExit(f"{lname} overlaps the image")
-@@ -638,6 +663,45 @@ def build_app():
+             img += b"\xff" * (load - APP_XIP - len(img))
+             img += blob
+     img += b"\xff" * (-len(img) % 4)
++    if pz:                                        # (OGS 2.2.0) packed presets / kits after everything; ogs_pzb points at them
++        buf, at = pz[1]
++        buf[at:at + 4] = struct.pack("<I", APP_XIP + len(img))
++        img += pz[0]
++        img += b"\xff" * (-len(img) % 4)
++    if pdt:                                       # (OGS 2.2.0, miejsce) .pdtab / .ramro: the second stream, at the end
++        packed = rt_lz(bytes(pdt), ".pdtab + .ramro")
++        rt_check(bytes(pdt), packed)
++        rl = symv("_rt_load") - APP_XIP
++        img[rl:rl + 4] = struct.pack("<I", len(img) - rl)
++        img += packed
++        img += b"\xff" * (-len(img) % 4)
++        print(f"pdtab    .pdtab + .ramro {len(pdt)} B (RAM {symv('_pdtab0'):#x}..{symv('_ramro1'):#x}) packed to {len(packed)} B")
+     (OUT / (NAME + ".bin")).write_bytes(img)
      return bytes(img), syms, dis, rt
  
  
-+def rt_lz(data):
-+    """(OGS 2.1.0) .ram_text packed (device/rt_lz.h): a raw deflate stream (RFC 1951), zlib at level 9 with a 32 KB window (the whole
-+    section); was LZ4-style tokens (29.6 -> 21.8 KB), deflate ~18.1 KB. (2.1.0-dev11) also zopfli (pip zopfli; the same format for
-+    any decoder: its zlib container without the 2-byte head and the Adler-32), the shorter stream is taken; rt_check unpacks it"""
++def pdtab(img, syms, symv, elf, pdt, pdv):
++    """(OGS 2.2.0) tables an app fills after the link (OGS: app/ogs_engine.h PDTAB / SSRC, app/ogs_pz.h PZFP / PZK): each X in
++    .pdtab (zeros; (OGS 2.2.0, miejsce) the section in NOINIT RAM, its bytes pdt from RAM address pdv, packed by link() after the
++    image) gets its source in .pdsrc (not in the image). String pointers become the string's offset from
++    _ogs_str0, 16 bits — X_SRC: rows of a pointer + 4 B -> 2 + 4 B (0xFFFF: no string), X_SSRC: pointers -> 2 B (no string: an
++    error). Presets / kits (pz) are packed: X_ZFP (pairs of an engine's presets) -> the bit X (2 B) where its stream starts, X_ZK
++    (records) -> X_ZAT (2 B per record); the streams go after the image (returned: (blob, where ogs_pzb is), link() appends it).
++    Checked: X as long as its source, zeros before, every string in the image and below 0xFFF0 from _ogs_str0 (higher: the app's
++    own, ogs_engine.h PDN_RT0), every stream unpacked again as app/ogs_pz.h does it, all of .pdtab filled"""
++    sym = {}
++    for ln in syms.splitlines():
++        t = ln.split()
++        if len(t) >= 4 and re.fullmatch(r"[0-9a-f]{8}", t[0]) and re.fullmatch(r"[0-9a-f]{8}", t[-2]):
++            sym.setdefault(t[-1], []).append((int(t[0], 16), t[-3], int(t[-2], 16)))
++    src = [(n[:-k], k, v) for n, vs in sym.items() for k in (4, 5) if n.endswith(("_SRC", "_SSRC")[k - 4]) for v in vs
++           if v[1] == ".pdsrc"]
++    pzs = [(n[:-len(s)], s, v) for n, vs in sym.items() for s in ("_ZFP", "_ZK") if n.endswith(s) for v in vs if v[1] == ".pdsrc"]
++    if not src and not pzs:
++        return None
++    pd = OUT / "pdsrc.bin"
++    pd.unlink(missing_ok=True)
++    tc("common/bin/objcopy", "-O", "binary", "-j", ".pdsrc", elf, pd)
++    blob, base, str0 = pd.read_bytes(), symv("_pdsrc0"), symv("_ogs_str0")
++    rows, done = 0, []
++
++    def one(name, size):                          # X in .pdtab (NOINIT RAM, pdt): its place, zeros before -> (pdt, offset)
++        dst = [v for v in sym.get(name, []) if v[1] == ".pdtab"]
++        if len(dst) != 1 or dst[0][2] != size:
++            raise SystemExit(f"pdtab: {name} does not match its source ({dst}, {size} B)")
++        d = dst[0][0] - pdv
++        if d < 0 or d + size > len(pdt) or any(pdt[d:d + size]):
++            raise SystemExit(f"pdtab: {name} is not zeros in .pdtab")
++        done.append((d, d + size))
++        return pdt, d
++    for name, k, (a, _, size) in sorted(src):
++        rs, ds = (8, 6) if k == 4 else (4, 2)        # source row, row in the image
++        if len([n for n, _, _ in src if n == name]) != 1 or size % rs:
++            raise SystemExit(f"pdtab: {name}: its source twice or not whole rows ({size} B)")
++        buf, d = one(name, size // rs * ds)
++        for i in range(size // rs):
++            r = blob[a - base + rs * i:a - base + rs * i + rs]
++            p = struct.unpack_from("<I", r)[0]
++            if p or k == 5:
++                o, at = p - str0, p - APP_XIP
++                if not 0 <= o < 0xFFF0 or not 0 <= at < len(img) or 0 not in img[at:at + 256]:
++                    raise SystemExit(f"pdtab: {name}[{i}]: string at {p:#x} outside the strings (_ogs_str0 {str0:#x})")
++            buf[d + ds * i:d + ds * i + ds] = struct.pack("<H", p - str0 if p else 0xFFFF) + r[4:]
++            rows += 1
++    pz = None
++    if pzs:
++        def table(n):                             # the app's code tables (app/ogs_pz.h PZ_*), from the image
++            v = [x for x in sym.get(n, []) if x[1] == ".text"]
++            if len(v) != 1:
++                raise SystemExit(f"pdtab: no {n} in the image")
++            return list(img[v[0][0] - APP_XIP:v[0][0] - APP_XIP + v[0][2]])
++        esc = table("PZ_ESC")
++        codes = []
++        for c, e in zip(("ID", "VAL", "KIT"), esc):
++            nl, sy = table(f"PZ_{c}N"), table(f"PZ_{c}S")
++            cd, code, idx = {}, 0, 0
++            for ln in range(15):                  # canonical, as ogs_pz.h pz_enc / pz_sym
++                for _ in range(nl[ln]):
++                    cd.setdefault(sy[idx], (code, ln + 1))
++                    idx += 1
++                    code += 1
++                code <<= 1
++            if idx != len(sy) or e not in cd:
++                raise SystemExit(f"pdtab: code PZ_{c} broken")
++            codes.append((cd, e, nl, sy))
++        bits = []
++
++        def put(c, s):
++            cd, e, _, _ = codes[c]
++            v, n = cd[s] if s in cd and s != e else cd[e]
++            bits.extend((v >> (n - 1 - j)) & 1 for j in range(n))
++            if not (s in cd and s != e):
++                bits.extend((s >> (7 - j)) & 1 for j in range(8))
++
++        def get(c, at):                           # as ogs_pz.h pz_sym
++            _, e, nl, sy = codes[c]
++            code = first = idx = 0
++            s = 0
++            for ln in range(15):
++                code |= bits[at]
++                at += 1
++                if 0 <= code - first < nl[ln]:
++                    s = sy[idx + code - first]
++                    break
++                idx += nl[ln]
++                first = (first + nl[ln]) << 1
++                code <<= 1
++            if s == e:
++                s = 0
++                for _ in range(8):
++                    s = s << 1 | bits[at]
++                    at += 1
++            return s, at
++        streams = 0
++        for name, s, (a, _, size) in sorted(pzs):
++            raw = blob[a - base:a - base + size]
++            if s == "_ZFP":                       # presets: pairs (int8) to -1; a number twice: the later one (as fp_put)
++                buf, d = one(name, 2)
++                start, presets, i = len(bits), [], 0
++                while i < len(raw):
++                    p = {}
++                    while i < len(raw) and raw[i] < 128:
++                        p[raw[i]] = raw[i + 1]
++                        i += 2
++                    i += 1
++                    presets.append(p)
++                    prev = -1
++                    for x in sorted(p):
++                        put(0, x - prev)
++                        put(1, p[x])
++                        prev = x
++                    put(0, 0)
++                at = start                        # check: the stream back
++                for p in presets:
++                    got, a2 = {}, -1
++                    while True:
++                        dd, at = get(0, at)
++                        if not dd:
++                            break
++                        v, at = get(1, at)
++                        a2 += dd
++                        got[a2] = v
++                    if got != p:
++                        raise SystemExit(f"pdtab: {name}: a preset unpacks differently")
++                starts = [start]
++            else:                                 # records: n of X_ZAT, R B each
++                dst = [v for v in sym.get(name + "_ZAT", []) if v[1] == ".pdtab"]
++                if len(dst) != 1 or not dst[0][2] or size % (dst[0][2] // 2):
++                    raise SystemExit(f"pdtab: {name}_ZAT does not match {name}_ZK ({dst}, {size} B)")
++                n = dst[0][2] // 2
++                R = size // n
++                buf, d = one(name + "_ZAT", 2 * n)
++                starts = []
++                for r in range(n):                # record 0 as it is, the others minus record 0 (mod 256)
++                    starts.append(len(bits))
++                    for j, b in enumerate(raw[r * R:(r + 1) * R]):
++                        put(2, (b - raw[j]) & 255 if r else b)
++                for r in range(n):
++                    at, a0, got = starts[r], starts[0], []
++                    for _ in range(R):
++                        v, at = get(2, at)
++                        if r:
++                            v0, a0 = get(2, a0)
++                            v = (v + v0) & 255
++                        got.append(v)
++                    if bytes(got) != raw[r * R:(r + 1) * R]:
++                        raise SystemExit(f"pdtab: {name}[{r}] unpacks differently")
++            if len(bits) >= 65536:
++                raise SystemExit("pdtab: pz streams over 65536 bits (ogs_pz.h: 16-bit offsets)")
++            buf[d:d + 2 * len(starts)] = b"".join(struct.pack("<H", x) for x in starts)
++            streams += 1
++        bits += [0] * (-len(bits) % 8)
++        packed = bytes(sum(bits[i + j] << (7 - j) for j in range(8)) for i in range(0, len(bits), 8))
++        p = one("ogs_pzb", 4)
++        pz = (packed, p)
++        print(f"pdtab    pz: {streams} tables, {sum(v[2] for _, _, v in pzs)} B -> {len(packed)} B after the image")
++    at, end = 0, symv("_pdtab1") - pdv            # every table in .pdtab filled (gaps: alignment only); .ramro after it: the app's
++    for d0, d1 in sorted(done):
++        if d0 - at > 3:
++            raise SystemExit(f"pdtab: {d0 - at} B of .pdtab at {at + pdv:#x} without rows")
++        at = max(at, d1)
++    if end - at > 3:
++        raise SystemExit(f"pdtab: {end - at} B at the end of .pdtab without rows")
++    print(f"pdtab    {len(src)} tables, {rows} rows: strings 16-bit ({2 * rows} B less)")
++    return pz
++
++
++def rt_lz(data, what=".ram_text"):
++    """(OGS 2.1.0) .ram_text packed (device/rt_lz.h): (OGS 2.2.0) a raw LZMA1 stream (Python's lzma, lc 0 / lp 1 / pb 1 as rt_lz.h
++    decodes it; a few match finders tried, the shortest taken: ~19.2 KB for 35.6 KB, deflate ~21.6 KB), behind a CRC-32 of every KiB
++    (rt_crc_bad checks the unpacked code at boot); rt_check unpacks it"""
++    import lzma
 +    import zlib
-+    z = zlib.compressobj(9, zlib.DEFLATED, -15, 9)
-+    s = z.compress(data) + z.flush()
-+    n9 = len(s)
-+    try:
-+        from zopfli.zopfli import compress as zopfli
-+        w = zopfli(data, numiterations=100)
-+        if (w[0] & 0x0F) == 8 and not w[1] & 0x20 and zlib.decompress(w[2:-4], -15) == data and len(w) - 6 < n9:
-+            s = w[2:-4]
-+    except ImportError:
-+        pass
-+    print(f"  rt_lz  .ram_text {len(data)} B -> zlib {n9} B, taken {len(s)} B")
++    best = None
++    for mf, nice in [(m, n) for m in (lzma.MF_BT2, lzma.MF_BT3, lzma.MF_BT4) for n in range(8, 82, 2)] + [(lzma.MF_BT4, 273)]:   # (OGS 2.2.0-rc1) more finders: ~25 B
++        f = [{"id": lzma.FILTER_LZMA1, "preset": 9, "dict_size": 1 << 16, "lc": 0, "lp": 1, "pb": 1, "mf": mf, "nice_len": nice,
++              "depth": 0}]
++        c = lzma.compress(data, format=lzma.FORMAT_RAW, filters=f)
++        if lzma.decompress(c, format=lzma.FORMAT_RAW, filters=f) == data and (best is None or len(c) < len(best)):
++            best = c
++    print(f"  rt_lz  {what} {len(data)} B -> LZMA {len(best)} B")
 +    crc = b"".join(zlib.crc32(data[i:i + 1024]).to_bytes(4, "little") for i in range(0, len(data), 1024))
-+    return s + crc   # (and a CRC-32 of every KiB: rt_crc_bad checks the unpacked code at boot)
++    return crc + best   # (the CRCs in front: the stream's end is not where its decoder stops reading)
 +
 +
 +def rt_check(data, packed):
@@ -1184,7 +2110,7 @@ index 9a8e9f2..576d3de 100644
 +    (OUT / "rt_lz_packed.bin").write_bytes(packed)
 +    src.write_text('#include <stdio.h>\n#include <stdlib.h>\n#include "rt_lz.h"\n'
 +                   'int main(int c, char **v) { FILE *f = fopen(v[1], "rb"); static unsigned char p[65536], o[65536]; size_t n = fread(p, 1, sizeof p, f); '
-+                   'size_t m = (size_t)atol(v[2]); (void)n; fclose(f); if (rt_crc_bad(rt_unlz(p, o, o + m), o, o + m)) return 3; fwrite(o, 1, m, stdout); return 0; }\n')
++                   'size_t m = (size_t)atol(v[2]); static uint16_t t[RT_NPROB]; (void)n; fclose(f); if (rt_crc_bad(rt_unlz(p, o, o + m, t), o, o + m)) return 3; fwrite(o, 1, m, stdout); return 0; }\n')
 +    exe = OUT / "rt_lz_check"
 +    r = subprocess.run([os.environ.get("CC", "cc"), "-O2", f"-I{SRC / 'device'}", "-o", str(exe), str(src)], capture_output=True, text=True)
 +    if r.returncode:
@@ -1200,7 +2126,31 @@ index 9a8e9f2..576d3de 100644
  def mul64_near_loads(dis, window=4):
      """functions with a load in flight beside a 32x32->64-bit multiply (rN_rM = rA * rB): one up to two instructions
      before it, or one after it before its product is used (using it waits for the multiply). On the FM-1 such code
-@@ -720,7 +784,7 @@ def check(img, syms, dis, rt):
+@@ -686,13 +938,21 @@ def check(img, syms, dis, rt):
+           for m2 in [re.search(r"^([0-9a-f]+) .*\s" + n + r"$", syms, re.M)] if m2]
+     in_c1 = (lambda ln: (mm2 := LINE.match(ln)) is not None and c1[0] <= int(mm2.group(1), 16) < c1[1]) \
+         if len(c1) == 2 else (lambda ln: False)   # (the second core's loop: it may call into the flash, see the top)
+-    rt_calls = [ln for ln in rt.splitlines() if re.search(r"\bcall\b", ln) and not in_c1(ln)]
++    rt_rng = [int(m2.group(1), 16) for n in ("_rt_start", "_rt_end")
++              for m2 in [re.search(r"^([0-9a-f]+) .*\s" + n + r"$", syms, re.M)] if m2]
++
++    def in_rt(ln):                  # (OGS 2.2.0) a call from RAM code to RAM code (fm1_flash.h FL_RAM_CALLS): the flash untouched
++        mm2 = re.search(r"\bcall -?\d+ <[^:>]*: ([0-9a-f]+) >", ln)
++        return len(rt_rng) == 2 and mm2 is not None and rt_rng[0] <= int(mm2.group(1), 16) < rt_rng[1]
++    rt_calls = [ln for ln in rt.splitlines() if re.search(r"\bcall\b", ln) and not in_c1(ln) and not in_rt(ln)]
++    rt_inner = [ln for ln in rt.splitlines() if re.search(r"\bcall\b", ln) and not in_c1(ln) and in_rt(ln)]
+     if rt_calls and (BLE or WIFI):  # JieLi's .volatile_ram_code calls out; it runs with the flash on
+         notes.append(f"the radio: .ram_text contains calls (JieLi's .volatile_ram_code): {rt_calls[:3]}")
+     elif rt_calls:                  # RAM code runs with the flash off: no calls into XIP
+         errors.append(f".ram_text contains calls: {rt_calls[:3]}")
+     else:
+-        notes.append(f".ram_text: {len([ln for ln in rt.splitlines() if LINE.match(ln)])} insns, no calls")
++        notes.append(f".ram_text: {len([ln for ln in rt.splitlines() if LINE.match(ln)])} insns, no calls out of it"
++                     f" ({len(rt_inner)} within it)")
+     skip_fns, fn = set(CONF.get("rom_check_skip", [])), ""
+     for ln in dis.splitlines():     # nothing may call or load an address in the chip ROM
+         mm = LINE.match(ln)
+@@ -720,7 +980,7 @@ def check(img, syms, dis, rt):
          else:
              notes.append("--no-ble: no Bluetooth code linked")
      if len(img) > APP_SLOT:
@@ -1209,7 +2159,30 @@ index 9a8e9f2..576d3de 100644
      # the FPU is single precision; a soft-double routine in the image means a double crept in
      soft = sorted(set(re.findall(r"\s(__(?:add|sub|mul|div|neg|cmp|eq|ne|lt|le|gt|ge|un|extendsf|truncdf|fixdf|fixunsdf|floatsidf|floatunsidf|floatdidf)\w*df\w*)$", syms, re.M)))
      if soft and (BLE or WIFI):
-@@ -908,7 +972,7 @@ def build_web():
+@@ -733,9 +993,11 @@ def check(img, syms, dis, rt):
+     def sym(name):
+         mm = re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M)
+         return int(mm.group(1), 16) if mm else 0
+-    bss = sym("_bss_end") - 0x01C08000
++    # (OGS 2.2.0) RAM's start and the pool's end from the link (app.ld: RAMTEXT 36 KB, RAM and POOL 4 KiB up, the pool up to
++    # _guard0 as before, 4 KiB shorter); the pool spare 4096 B (was 8192: those 4 KiB went to RAMTEXT; nothing uses the tail)
++    bss = sym("_bss_end") - sym("_data_start")
+     pool = sym("_pool_end") - sym("_pool_start")
+-    ram, pool_max, spare = (128 * 1024, 0x4C000, 2048) if WIFI else (96 * 1024, 0x54000, 8192)   # (app_wifi.ld)
++    ram, pool_max, spare = (128 * 1024, 0x4C000, 2048) if WIFI else (96 * 1024, sym("_guard0") - sym("_pool_start"), 4096)   # (app_wifi.ld)
+     if os.environ.get("FM1B_POOL_SPARE", "").isdigit():   # an app's own build for itself (a demo build with mirror)
+         spare = int(os.environ["FM1B_POOL_SPARE"])
+     notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram}; pool {pool} B of {pool_max}")
+@@ -743,6 +1005,8 @@ def check(img, syms, dis, rt):
+         errors.append("RAM region overflow")
+     if pool_max - pool < spare:                   # keep some of the pool spare
+         errors.append(f"pool headroom {pool_max - pool} B < {spare} B")
++    if RTLZ and pool < 8192:                      # (OGS 2.2.0) main_fm1.c: the RAM code's unpacker keeps its probabilities there
++        errors.append(f"ram_text_lz: the pool ({pool} B) is too small for the unpacker's probabilities (device/rt_lz.h)")
+     return errors, notes
+ 
+ 
+@@ -908,7 +1172,7 @@ def build_web():
  
  
  def main():
@@ -1218,7 +2191,7 @@ index 9a8e9f2..576d3de 100644
      ap = argparse.ArgumentParser()
      ap.add_argument("app", type=Path, help="the app's directory (with fm1.toml)")
      ap.add_argument("--release", metavar="X.Y[.Z]", help="release build: identity id_prefix + XXYYZZ, version string X.Y[.Z]")
-@@ -922,6 +986,7 @@ def main():
+@@ -922,6 +1186,7 @@ def main():
      NAME = CONF.get("name", APP.name).lower()
      BLE = bool(CONF.get("ble")) and not a.no_ble
      WIFI = bool(CONF.get("wifi"))
@@ -1227,7 +2200,7 @@ index 9a8e9f2..576d3de 100644
      if BLE and WIFI:
          raise SystemExit("fm1.toml: ble and wifi together are not supported yet (one radio a build; --no-ble for WiFi)")
 diff --git a/tools/fm1_install.py b/tools/fm1_install.py
-index eb69903..f21dc2a 100644
+index eb69903..f21dc2a 100755
 --- a/tools/fm1_install.py
 +++ b/tools/fm1_install.py
 @@ -33,7 +33,7 @@ FINISH_CHECK, FINISH_WRITE = 0xE0000000, 0xF0000000
@@ -1240,10 +2213,10 @@ index eb69903..f21dc2a 100644
  # seconds; the tests shorten them
  DELAY = {"open": 0.3, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,
 diff --git a/tools/gen_font.py b/tools/gen_font.py
-index 71a57cd..c4d7b4f 100644
+index 71a57cd..706157b 100755
 --- a/tools/gen_font.py
 +++ b/tools/gen_font.py
-@@ -6,12 +6,20 @@
+@@ -6,12 +6,27 @@
    T / XS / S / B / M / L: Terminus 12 (T: digits and capitals), 12, 16, 16 bold, 24 bold, 32 bold (BDF, SIL OFL 1.1); see SIZES. TTF fonts also work through render()
  (anti-aliased, tabular figures via the OpenType `tnum` feature).
  
@@ -1251,16 +2224,23 @@ index 71a57cd..c4d7b4f 100644
 -bitmap starts FONT_PAD pixels left of the pen position (room for side
 -bearings); rows top to bottom, 2 pixels per byte (high nibble first),
 -alpha 0..15.
-+Glyph format: per glyph an advance width, a cell width and an offset; the
-+cell starts FONT_PAD pixels left of the pen position (room for side
-+bearings) and is h rows high. Only the inked box of the cell is stored
++Glyph format: per glyph an advance width and an offset; the cell starts
++FONT_PAD pixels left of the pen position (room for side bearings), is the
++advance + 2 FONT_PAD wide (OGS 2.2.0: not stored, gfx.c FONT_BW) and h rows
++high. Only the inked box of the cell is stored
 +(box: x0, y0, w, h in the cell; nothing outside it is lit): its pixels row by
-+row, alpha 0..15, coded (OGS 2.0, lossless: the same pixels) as symbols s,
-+s < 96: a run of (s & 31) + 1 pixels, s >> 5 = 0: alpha 0, 1: alpha 15,
-+2: each pixel a copy of the one a box row above; s >= 96: one pixel of
-+alpha s - 96. The symbols in a canonical Huffman code per font (nl: codes
-+of length 1..15, sym: symbols in canonical order), bits MSB first, each
-+glyph from bit off. font_box() in device/gfx.c decodes a glyph's box.
++row, alpha 0..15, coded (OGS 2.0, lossless: the same pixels) as symbols s
++(OGS 2.2.0: runs to 64), s >> 6 = 0: a run of (s & 63) + 1 pixels of alpha 0,
++1: of alpha 15, 2: each pixel a copy of the one a box row above; 3: one pixel
++of alpha s & 63. The symbols in canonical Huffman codes (nl: codes of length
++1..15, sym: symbols in canonical order), bits MSB first, each glyph from bit
++off. (OGS 2.2.0) The box itself opens the glyph's bits: x0, y0, w, h as plain
++numbers of bw[0..3] bits each (the font's widths, enough for its largest
++value; was a table of 4 bytes per glyph). (OGS 2.2.0) One set of 9 codes for
++all the fonts of a family (font_cx_t; was a code per font): a symbol starting
++at pixel i is in the code of its context, the pixel before i (at a row's start
++the row before's last) and the pixel above, each 0 / between / 15 (cx_of).
++font_box() in device/gfx.c decodes a glyph's box.
  """
 +import heapq
  import sys
@@ -1268,7 +2248,7 @@ index 71a57cd..c4d7b4f 100644
  from pathlib import Path
  
  from PIL import Image, ImageDraw, ImageFont
-@@ -30,10 +38,11 @@ FONTSETS = {
+@@ -30,10 +45,11 @@ FONTSETS = {
                   ("B", "ter-u16b.bdf", 16, 1, True, 32, 126),
                   ("M", "ter-u24b.bdf", 24, 1, True, 32, 95),
                   ("L", "ter-u32b.bdf", 32, 1, True, 32, 95)],
@@ -1283,7 +2263,7 @@ index 71a57cd..c4d7b4f 100644
                 ("M", "BarlowSemiCondensed-SemiBold.ttf", 23, 1, False, 32, 95),
                 ("L", "BarlowSemiCondensed-Bold.ttf", 31, 1, False, 32, 95)],    # capitals and digits, as the others
                                                                                    # (the splash, the panel: 14 KB less)
-@@ -154,7 +163,8 @@ def render(ttf, px, scale, pixel, first, last):
+@@ -154,7 +170,8 @@ def render(ttf, px, scale, pixel, first, last):
          names = [a["name"] if isinstance(a["name"], str) else a["name"].decode() for a in font.get_variation_axes()]
          font.set_variation_by_axes([float(axes.get(n.lower()[:4], axes.get(n, 0)) or a["default"])
                                      for n, a in zip(names, font.get_variation_axes())])
@@ -1293,17 +2273,19 @@ index 71a57cd..c4d7b4f 100644
      asc, desc = font.getmetrics()
      top = max(0, font.getbbox("A8|(", features=feats)[1] - 1)
      h = asc + desc - top
-@@ -171,19 +181,121 @@ def render(ttf, px, scale, pixel, first, last):
+@@ -171,33 +188,275 @@ def render(ttf, px, scale, pixel, first, last):
      return h * scale, glyphs
  
  
-+RUN = 32                                               # longest run in one symbol
++RUN = 64                                               # longest run in one symbol (OGS 2.2.0: 64, was 32)
 +MAXLEN = 15                                            # longest code (font_box reads up to 15 bits)
++NCX = 9                                                # (OGS 2.2.0) contexts: pixel before x pixel above, each 0 / between / 15
 +
 +
 +def symbols(px, w):
-+    """a box's pixels (row by row, w wide) as symbols, greedy: the longer of a run of 0 / 15 and a run of copies
-+    of the row above; any other alpha one pixel"""
++    """a box's pixels (row by row, w wide) as (start, symbol), greedy: the longer of a run of 0 / 15 and a run of copies
++    of the row above; any other alpha one pixel. (OGS 2.2.0) s >> 6: 0 a run of (s & 63) + 1 pixels of 0, 1 of 15,
++    2 of copies of the pixel a row above; 3 one pixel of alpha s & 63"""
 +    out, i = [], 0
 +    while i < len(px):
 +        v, n, m = px[i], 1, 0
@@ -1314,15 +2296,23 @@ index 71a57cd..c4d7b4f 100644
 +            while i + m < len(px) and px[i + m] == px[i + m - w] and m < RUN:
 +                m += 1
 +        if m > n:
-+            out.append(64 + m - 1)
++            out.append((i, 128 + m - 1))
 +            i += m
 +        elif v in (0, 15):
-+            out.append((32 if v else 0) + n - 1)
++            out.append((i, (64 if v else 0) + n - 1))
 +            i += n
 +        else:
-+            out.append(96 + v)
++            out.append((i, 192 + v))
 +            i += 1
 +    return out
++
++
++def cx_of(px, i, w):
++    """(OGS 2.2.0) the code a symbol starting at pixel i uses: the pixel before it (at a row's start the row before's last;
++    none: 0) x the pixel above (none: 0), each 0 / between / 15 -> 0..8 (font_box: the same from what it decoded)"""
++    def q(v):
++        return 0 if v == 0 else 2 if v == 15 else 1
++    return q(px[i - 1] if i else 0) * 3 + q(px[i - w] if i >= w else 0)
 +
 +
 +def code_lengths(count):
@@ -1345,103 +2335,244 @@ index 71a57cd..c4d7b4f 100644
 +        c = {k: (v + 1) // 2 for k, v in c.items()}
 +
 +
-+def decode_box(nl, sym, data, at, w, bh):
-+    """as font_box() in device/gfx.c (the check that the coding is lossless)"""
-+    px, n = [], w * bh
++def decode_glyph(bw, cx, data, at):
++    """as font_box() in device/gfx.c (the check that the coding is lossless): (OGS 2.2.0) the box x0, y0, w, h (bw[k]
++    bits each) from bit at, then its pixels, each symbol in the code of its context (cx = nl[9][15], so[9], sym)"""
++    box = []
++    for n in bw:
++        v = 0
++        for _ in range(n):
++            v = v << 1 | (data[at >> 3] >> (7 - (at & 7))) & 1
++            at += 1
++        box.append(v)
++    nl9, so, sym = cx
++    w, n = box[2], box[2] * box[3]
++    px = []
 +    while len(px) < n:
++        c = cx_of(px, len(px), w)
++        nl, base = nl9[c], so[c]
 +        code = first = idx = 0
-+        s = 96
-+        for ln in range(1, MAXLEN + 1):
++        s = 192
++        for ln in range(MAXLEN):
 +            code |= (data[at >> 3] >> (7 - (at & 7))) & 1
 +            at += 1
 +            if 0 <= code - first < nl[ln]:
-+                s = sym[idx + code - first]
++                s = sym[base + idx + code - first]
 +                break
 +            idx += nl[ln]
 +            first = (first + nl[ln]) << 1
 +            code <<= 1
-+        if s >= 96:
-+            px.append(s - 96)
++        k = s >> 6
++        if k == 3:
++            px.append(s & 63)
 +            continue
-+        for _ in range((s & 31) + 1):
++        for _ in range((s & 63) + 1):
 +            if len(px) < n:
-+                px.append(px[len(px) - w] if s >> 5 == 2 else 15 * (s >> 5))
-+    return px
++                px.append(px[len(px) - w] if k == 2 else 15 * k)
++    return box, px
++
++
++def prep(name, h, pad, first, glyphs, alias=None):
++    """(OGS 2.2.0) one font's glyphs = [(advance, cell width, cell pixels)] -> its inked boxes and their symbols (with
++    contexts); alias[i] True = glyph i drawn as '?' (its bits, no copy; left out of the code's statistics:
++    tools/gen_altfont.py)"""
++    alias = alias or [False] * len(glyphs)
++    boxes, box, boxmax, raw = [], [], 0, 0
++    for adv, cw, g in glyphs:
++        ys = [y for y in range(h) if any(g[y * cw:(y + 1) * cw])]
++        xs = [x for x in range(cw) if any(g[y * cw + x] for y in range(h))]
++        if not ys:                                     # nothing lit (space): an empty box, no pixel bits
++            box.append([0, 0, 0, 0])
++            boxes.append([])
++            continue
++        x0, y0, w, bh = xs[0], ys[0], xs[-1] - xs[0] + 1, ys[-1] - ys[0] + 1
++        box.append([x0, y0, w, bh])
++        boxes.append([v for y in range(y0, y0 + bh) for v in g[y * cw + x0:y * cw + x0 + w]])
++        raw += bh * ((w + 1) // 2)
++        boxmax = max(boxmax, w * bh)
++    assert all(cw == adv + 2 * pad for adv, cw, _ in glyphs), f"font {name}: cell width != advance + 2 pad (FONT_BW)"
++    syms = [[(cx_of(p, i, box[j][2]), s) for i, s in symbols(p, box[j][2])] for j, p in enumerate(boxes)]
++    seen, uniq = set(), []                             # the glyphs stored (a glyph twice: once)
++    for j, ss in enumerate(syms):
++        key = tuple(box[j]) + tuple(ss)
++        uniq.append(not alias[j] and key not in seen)
++        if not alias[j]:
++            seen.add(key)
++    return dict(name=name, h=h, pad=pad, first=first, glyphs=glyphs, alias=alias, box=box, boxes=boxes, syms=syms,
++                uniq=uniq, boxmax=boxmax, raw=raw)
++
++
++def family_code(fonts):
++    """(OGS 2.2.0) one code per context for a family of fonts (the set's six here, KNEWAVE / SEDGWICK in
++    tools/gen_altfont.py): canonical Huffman from the symbols of every glyph stored -> (nl[9][15], so[9], sym, codes)"""
++    cnt = [Counter() for _ in range(NCX)]
++    for f in fonts:
++        for j, ss in enumerate(f["syms"]):
++            if f["uniq"][j]:
++                for c, s in ss:
++                    cnt[c][s] += 1
++    nl9, so, sym, codes = [], [], [], []
++    for c in range(NCX):
++        L = code_lengths(cnt[c]) if cnt[c] else {}
++        ks = sorted(L, key=lambda k: (L[k], k))
++        nl = [0] * MAXLEN
++        for k in ks:
++            nl[L[k] - 1] += 1
++        code, cd, prev = 0, {}, L[ks[0]] if ks else 0
++        for k in ks:                                   # canonical: consecutive codes, shifted at each longer length
++            code <<= L[k] - prev
++            prev = L[k]
++            cd[k] = (code, L[k])
++            code += 1
++        nl9.append(nl)
++        so.append(len(sym))
++        sym += ks
++        codes.append(cd)
++    assert len(sym) < 65536 and max(max(nl) for nl in nl9) < 256
++    return nl9, so, sym, codes
++
++
++def emit_code(cname, code):
++    """the family's code to C (font_cx_t, device/gfx.c) -> (lines, bytes)"""
++    nl9, so, sym, _ = code
++    return ([f"static const uint8_t FONT_{cname}_CXS[{len(sym)}] = {{" + ", ".join(map(str, sym)) + "};",
++             f"static const font_cx_t FONT_{cname}_CX = {{ FONT_{cname}_CXS, {{{', '.join(map(str, so))}}}, {{" +
++             ", ".join("{" + ", ".join(map(str, nl)) + "}" for nl in nl9) + "} };", ""],
++            len(sym) + 4 + 2 * NCX + NCX * MAXLEN)
++
++
++def glyph_at(off, gi):
++    """as font_at() in device/gfx.c: (OGS 2.2.0) bit where glyph gi's bits start (None: drawn as '?'). off = [unit's shift,
++    every 16th glyph's bit (2 B, low first) ..., each glyph's length in units (0: '?')]"""
++    sh, k = off[0], off[1]
++    if not off[2 + 2 * k + gi]:
++        return None
++    at = off[2 + 2 * (gi >> 4)] | off[3 + 2 * (gi >> 4)] << 8
++    for g in range(gi & ~15, gi):
++        at += off[2 + 2 * k + g] << sh
++    return at
++
++
++def font_adv(adv, gi):
++    """as font_adv() in device/gfx.c: (OGS 2.2.0) adv = [0xFF, advances] or [base, advance - base 4 bits each, low first]"""
++    return adv[1 + gi] if adv[0] == 0xFF else (adv[1 + (gi >> 1)] >> (4 * (gi & 1)) & 15) + adv[0]
++
++
++def emit(f, cname, code):
++    """one font to C in its family's code: each glyph's bits = its inked box (x0, y0, w, h; bw[0..3] bits each), then its
++    pixels' symbols; (OGS 2.2.0) glyph after glyph, each from a multiple of 4 bits (8 when a glyph needs over 255 x 4), so
++    where one starts = every 16th glyph's start + the lengths before it (FONT_*_OFF, was 2 B per glyph); advances in 4 bits
++    over the font's smallest when they fit (FONT_*_ADV) -> (lines, bytes)"""
++    name, first, box, boxes, syms = f["name"], f["first"], f["box"], f["boxes"], f["syms"]
++    nl9, so, sym, codes = code
++    bw = [max(b[k] for b in box).bit_length() for k in range(4)]   # bits of each box field: enough for the largest
++    gb = []                                            # each glyph's bits (None: drawn as '?')
++    for i, ss in enumerate(syms):
++        if f["alias"][i]:
++            gb.append(None)
++            continue
++        b = []
++        for k in range(4):
++            b += [(box[i][k] >> (bw[k] - 1 - j)) & 1 for j in range(bw[k])]
++        for c, s in ss:
++            cd, n = codes[c][s]
++            b += [(cd >> (n - 1 - j)) & 1 for j in range(n)]
++        gb.append(b)
++    sh = 2 if max((len(b) + 3) >> 2 for b in gb if b is not None) < 256 else 3
++    unit = 1 << sh
++    bits, lens, chk = [], [], []
++    for i, b in enumerate(gb):
++        if i % 16 == 0:
++            chk.append(len(bits))
++        if b is None:
++            lens.append(0)
++            continue
++        b = b + [0] * (-len(b) % unit)
++        assert 0 < len(b) >> sh < 256, f"font {name}: glyph {i} too long"
++        lens.append(len(b) >> sh)
++        bits += b
++    bits += [0] * (-len(bits) % 8)
++    assert len(bits) < 65536
++    off = [sh, len(chk)] + [v for c in chk for v in (c & 255, c >> 8)] + lens
++    data = [sum(bits[i + j] << (7 - j) for j in range(8)) for i in range(0, len(bits), 8)]
++    glyphs = f["glyphs"]
++    advs = [a for a, _, _ in glyphs]
++    a0 = min(advs)
++    if max(advs) - a0 < 16:
++        adv = [a0] + [(advs[i] - a0) | ((advs[i + 1] - a0) << 4 if i + 1 < len(advs) else 0) for i in range(0, len(advs), 2)]
++    else:
++        adv = [0xFF] + advs
++    assert a0 != 0xFF and all(font_adv(adv, i) == a for i, a in enumerate(advs)), f"font {name}: advances"
++    q = ord("?") - first
++    for i in range(len(boxes)):
++        at = glyph_at(off, i)
++        j = q if at is None else i
++        assert at is not None or f["alias"][i]
++        assert decode_glyph(bw, (nl9, so, sym), data, glyph_at(off, j)) == (box[j], boxes[j]), f"font {name}: glyph {i}"
++    assert max(max(b) for b in box) < 256
++    lines = [f"static const uint8_t FONT_{name}_DATA[{len(data)}] = {{"]
++    for i in range(0, len(data), 24):
++        lines.append("    " + ", ".join(f"0x{b:02x}" for b in data[i:i + 24]) + ",")
++    lines.append("};")
++    lines.append(f"static const uint8_t FONT_{name}_OFF[{len(off)}] = {{" + ", ".join(map(str, off)) + "};")
++    lines.append(f"static const uint8_t FONT_{name}_ADV[{len(adv)}] = {{" + ", ".join(map(str, adv)) + "};")
++    # (OGS 2.2.0) szerokość komórki = ADV + 2 x pad w każdej czcionce (gfx.c FONT_BW): bez tablicy FONT_*_BW; pudełko tuszu na
++    # początku bitów glifu (bw[0..3] bitów): bez tablicy FONT_*_BOX; kod Huffmana wspólny dla rodziny (FONT_*_CX, 9 kontekstów);
++    # początek glifu z długości (FONT_*_OFF), przesunięcia 4-bitowe (FONT_*_ADV)
++    last = first + len(glyphs) - 1                     # (OGS 2.2.0) ostatni znak z liczby glifów
++    lines.append(f"static const felucca_font_t FONT_{name} = {{ {f['h']}, {f['pad']}, {first}, {last}, "
++                 f"FONT_{name}_ADV, FONT_{name}_OFF, FONT_{name}_DATA, {{{', '.join(map(str, bw))}}}, &FONT_{cname}_CX }};")
++    lines.append("")
++    return lines, len(data) + len(off) + len(adv)
 +
 +
  def main(out):
      lines = [f"/* generated by tools/gen_font.py: font set {FONTSET} */",
               "#pragma once", "#include <stdint.h>", f"#define FONT_PAD {PAD}  /* x scale for L, see below */", ""]
-+    raw = packed = boxmax = 0
++    fonts = []
      for name, ttf, px, scale, pixel, first, last in SIZES:
          h, glyphs = render(ttf, px, scale, pixel, first, last)
 -        data, offs = [], []
-+        boxes, box = [], []
-         for adv, bw, g in glyphs:
+-        for adv, bw, g in glyphs:
 -            offs.append(len(data))
 -            for y in range(h):
 -                row = g[y * bw:(y + 1) * bw] + [0]
 -                for x in range(0, bw, 2):
 -                    data.append((row[x] << 4) | row[x + 1])
 -        assert len(data) < 65536
-+            ys = [y for y in range(h) if any(g[y * bw:(y + 1) * bw])]
-+            xs = [x for x in range(bw) if any(g[y * bw + x] for y in range(h))]
-+            if not ys:                                 # nothing lit (space): an empty box, no bits
-+                box += [0, 0, 0, 0]
-+                boxes.append([])
-+                continue
-+            x0, y0, w, bh = xs[0], ys[0], xs[-1] - xs[0] + 1, ys[-1] - ys[0] + 1
-+            box += [x0, y0, w, bh]
-+            boxes.append([v for y in range(y0, y0 + bh) for v in g[y * bw + x0:y * bw + x0 + w]])
-+            raw += bh * ((w + 1) // 2)
-+            boxmax = max(boxmax, w * bh)
-+        syms = [symbols(p, box[4 * i + 2]) for i, p in enumerate(boxes)]
-+        L = code_lengths(Counter(s for ss in syms for s in ss))
-+        sym = sorted(L, key=lambda k: (L[k], k))
-+        nl = [0] * (MAXLEN + 1)
-+        for k in sym:
-+            nl[L[k]] += 1
-+        code, codes, prev = 0, {}, L[sym[0]]
-+        for k in sym:                                  # canonical: consecutive codes, shifted at each longer length
-+            code <<= L[k] - prev
-+            prev = L[k]
-+            codes[k] = (code, L[k])
-+            code += 1
-+        bits, offs = [], []
-+        for ss in syms:
-+            offs.append(len(bits))
-+            for s in ss:
-+                c, n = codes[s]
-+                bits += [(c >> (n - 1 - j)) & 1 for j in range(n)]
-+        bits += [0] * (-len(bits) % 8)
-+        data = [sum(bits[i + j] << (7 - j) for j in range(8)) for i in range(0, len(bits), 8)]
-+        for i, p in enumerate(boxes):
-+            assert decode_box(nl, sym, data, offs[i], box[4 * i + 2], box[4 * i + 3]) == p, f"font {name}: glyph {i}"
-+        assert len(bits) < 65536 and max(box) < 256
-+        packed += len(data) + len(sym)
-         lines.append(f"static const uint8_t FONT_{name}_DATA[{len(data)}] = {{")
-         for i in range(0, len(data), 24):
-             lines.append("    " + ", ".join(f"0x{b:02x}" for b in data[i:i + 24]) + ",")
-@@ -193,11 +305,15 @@ def main(out):
-                      ", ".join(str(a) for a, _, _ in glyphs) + "};")
-         lines.append(f"static const uint8_t FONT_{name}_BW[{len(glyphs)}] = {{" +
-                      ", ".join(str(b) for _, b, _ in glyphs) + "};")
-+        lines.append(f"static const uint8_t FONT_{name}_BOX[{len(box)}] = {{" + ", ".join(map(str, box)) + "};")
-+        lines.append(f"static const uint8_t FONT_{name}_SYM[{len(sym)}] = {{" + ", ".join(map(str, sym)) + "};")
-         lines.append(f"static const felucca_font_t FONT_{name} = {{ {h}, {PAD * scale}, {first}, {last}, "
+-        lines.append(f"static const uint8_t FONT_{name}_DATA[{len(data)}] = {{")
+-        for i in range(0, len(data), 24):
+-            lines.append("    " + ", ".join(f"0x{b:02x}" for b in data[i:i + 24]) + ",")
+-        lines.append("};")
+-        lines.append(f"static const uint16_t FONT_{name}_OFF[{len(offs)}] = {{" + ", ".join(map(str, offs)) + "};")
+-        lines.append(f"static const uint8_t FONT_{name}_ADV[{len(glyphs)}] = {{" +
+-                     ", ".join(str(a) for a, _, _ in glyphs) + "};")
+-        lines.append(f"static const uint8_t FONT_{name}_BW[{len(glyphs)}] = {{" +
+-                     ", ".join(str(b) for _, b, _ in glyphs) + "};")
+-        lines.append(f"static const felucca_font_t FONT_{name} = {{ {h}, {PAD * scale}, {first}, {last}, "
 -                     f"FONT_{name}_ADV, FONT_{name}_BW, FONT_{name}_OFF, FONT_{name}_DATA }};")
-+                     f"FONT_{name}_ADV, FONT_{name}_BW, FONT_{name}_OFF, FONT_{name}_DATA, FONT_{name}_BOX, "
-+                     f"FONT_{name}_SYM, {{{', '.join(map(str, nl))}}} }};")
-         lines.append("")
-         print(f"font {name}: {ttf} {px}px h {h}, digit adv {glyphs[ord('0') - first][0]}, {len(data)} B")
+-        lines.append("")
+-        print(f"font {name}: {ttf} {px}px h {h}, digit adv {glyphs[ord('0') - first][0]}, {len(data)} B")
 -    print(f"font set {FONTSET}: {sum(len(l) for l in lines if l.startswith('    0x')) // 6} B (approx)")
-+    lines.insert(4, f"#define FONT_BOX_MAX {boxmax}u  /* the largest inked box, pixels (font_box) */")
-+    print(f"font set {FONTSET}: glyphs {raw} B -> coded {packed} B")
++        fonts.append(prep(name, h, PAD * scale, first, glyphs))
++        print(f"font {name}: {ttf} {px}px h {h}, digit adv {glyphs[ord('0') - first][0]}")
++    code = family_code(fonts)                          # (OGS 2.2.0) one code for the whole set
++    cl, packed = emit_code(FONTSET.upper(), code)
++    lines += cl
++    for f in fonts:
++        fl, size = emit(f, FONTSET.upper(), code)
++        lines += fl
++        packed += size
++        print(f"font {f['name']}: {size} B")
++    boxmax = max(f["boxmax"] for f in fonts)
++    lines.insert(4, f"#define FONT_BOX_PX {boxmax}u  /* the largest inked box, pixels */")
++    lines.insert(5, "#define FONT_BOX_MAX (FONT_BOX_PX + 4u)  /* font_box's buffer: the box (x0, y0, w, h), then its pixels */")
++    print(f"font set {FONTSET}: glyphs {sum(f['raw'] for f in fonts)} B -> coded {packed} B")
      Path(out).write_text("\n".join(lines))
  
  
 diff --git a/tools/make_site.py b/tools/make_site.py
-index a0317e1..49a97d4 100644
+index a0317e1..49a97d4 100755
 --- a/tools/make_site.py
 +++ b/tools/make_site.py
 @@ -71,7 +71,8 @@ def backup_values(app, conf):

@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.2.0 — 2026-11-30
+Źródła MPL OG Synth 2.2.0 „Headroom”: to samo brzmienie za dużo mniej procesora, MULTI po 8 nut na ścieżkę, limit mocy efektów
+(CPU LIMIT zamiast NO CPU), ochrona przed przeciążeniem, UNDO w nagrywaniu, NOTES (K3 przesuwa, GRID 1/64 i NONE), CHANCE A:B,
+wspólne REVERB / DELAY od MIX 100 z wysyłkami 0, PERFORM OFF, MUTE zwalnia efekty — zmiany głównie w części własnej, której tu nie ma;
+tu app.c, app.h (numer wersji), fm1.toml, ogs_fm1_bank.h, app/docs/MANUAL.md, app/site/landing.md (18 silników) i łatki fm1-base /
+felucca-bsp (miejsce we flashu, kod RAM spakowany LZMA). Pliki = tag v2.2.0 OG-Synth; w komentarzach app.c bez nazw gałęzi roboczych.
+
 ## v2.1.3 — 2026-11-27
 Źródła MPL OG Synth 2.1.3 „Long names”: na ekranie wszędzie 0..100 (gałki efektów i CUTOFF MINI pokazywały 0..127), w ALL PRESETS
 FORMNT zamiast FORMANT (nie wchodzi pod nazwę presetu), SAVE > OVERWRITE na presecie fabrycznym z nazwą dłuższą niż 12 znaków nie

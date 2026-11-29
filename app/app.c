@@ -29,10 +29,42 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #if OGS_BLKPROF
     bp_begin(bt0);
 #endif
+#if OGS_BENCH || defined(PLAT_WEB)
+    xclk_blk(bt0);                           /* (runda 4) przerwy wg zegara (build pomiarowy, symulator) */
+#endif
     ogs_bt0 = bt0;                           /* (2.1.0) termin nowych nut WAVE (ogs_wt.c wt_dl) */
     ogs_elast = ogs_elast_now;               /* (2.1.0) WAVE / PHASE mogły ściąć unison w poprzednim bloku (ogs_engine.h) */
     ogs_elast_now = 0;
     ogs_multi = mt_on;
+    {                                        /* (2.2.0, przegląd) ostatnia deska: trzy bloki z rzędu ponad czas (ogs_engine.h ogs_force) */
+        static uint8_t ovn;
+        static uint32_t ovx;                 /* (runda 4, przegląd 3) przerwy z fm1-base przy poprzednim bloku */
+#ifdef PLAT_WEB
+        const uint32_t xr = plat_xruns() + web_xr;   /* (testy: udawane przerwy, ogs_xrset) */
+#else
+        const uint32_t xr = plat_xruns();    /* (FM1: przerwa już od ok. 99 % — blok 98-99 % z przerwą zerował licznik „3 z rzędu”;
+                                              * symulator: 0, bez zmian) blok ponad czas = >= 100 % albo przerwa w poprzednim bloku */
+#endif
+        ovn = ogs_blk_t >= 100u * OGS_TPCT || (xr != ovx && ogs_blk_t >= OGS_HGO_PCT * OGS_TPCT)   /* (2.2.0-rc1, przeglądy rundy 4)
+                                              * przerwa liczy się tylko przy bloku >= 97 %: zapis flasha w trakcie grania (zmiana
+                                              * wzoru, SAVE sceny; soft_write / soft_erase wyłączają przerwania) i plat_lock spóźniają
+                                              * start renderu — przy scenie 92-96 % bez przeciążenia trzy takie przerwy włączały ostatnią
+                                              * deskę (NO CPU, trzymane w dół); dev7a nie reagował */
+              ? (uint8_t)(ovn < 255u ? ovn + 1u : ovn) : 0u;
+        ovx = xr;
+        ogs_force = ovn >= 3u;
+    }
+    ogs_q = mt_q_begin();                    /* (2.2.0, ochrona MULTI, etap 4) poziom jakości z przewidywania (bez czasu bloku: 0); (runda 2)
+                                              * też SOLO (w górę z app_overload) */
+#if OGS_BENCH
+    if (mt_qw != 0x7Fu)
+        ogs_q = mt_qw;                       /* (pomiar 0x2F: wymuszony) */
+#endif
+#ifdef PLAT_WEB
+    if (web_q)
+        ogs_q = web_q;                       /* (testy: wymuszony, ogs_qset; też SOLO) */
+#endif
+    ogs_fx_q = ogs_q;                        /* (runda 2) łańcuch SOLO: stopień 1 (LO-FI); ścieżki MULTI: też w mt_track_prep */
     if (mt_seen != mt_ver || mt_xs < 0.0f || mx_hold) {   /* (v0.64) MULTI: zmiana trybu / ścieżek po przygaszeniu wyjścia;
                                                            * (v1.4.0) mx_hold: cicho, aż UI zapisze bliźniaki */
         if (((!mt_on && eng_play >= NENG) || mt_xg <= 0.0f) && !mx_hold) {   /* (start: od razu) */
@@ -85,22 +117,48 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
     while (done < n) {
         uint32_t c = n - done > APP_BLOCK ? APP_BLOCK : n - done;
-        if (mt_on) {                         /* (v0.76) MULTI: wysyłki poprzedniego bloku na drugim rdzeniu (taśma): start
-                                              * przed MINI innej ścieżki (mt_mix), inaczej teraz */
-            ogs_fx_sends_go();
-            if (mt_mini() < 0)
-                ogs_fx_sends_kick();
+        if (mt_on) {                         /* (v0.76) MULTI: wysyłki poprzedniego bloku na drugim rdzeniu (taśma): start teraz albo
+                                              * (2.2.0, szeregowanie 2) za wybraną — MINI innej ścieżki, wybrana z podziałem głosów (mt_late) */
+            ogs_fx_dsync = (uint8_t)(!mt_stest[1] && glob.mfx.sync);   /* (2.2.0) SYNC wspólnego DELAY: MASTER FX, zanim ruszy zadanie
+                                              * (drugi rdzeń liczył z SYNC presetu wybranej: mt_sends ustawia go dopiero za mt_mix) */
+            {                                /* (2.2.0, ochrona MULTI) praca w tle: od razu, a gdy wybrana w poprzednim bloku dzieliła głosy w
+                                              * sq_render — za jej pierwszym podziałem (szeregowanie 2, mt_late: już nie) */
+                const uint8_t d = mt_fsp_now;
+                mt_fsp_now = 0;
+#if OGS_BLKPROF
+                bp_late = (uint8_t)ogs_fx_sends_go(d);
+#else
+                ogs_fx_sends_go(d);
+#endif
+            }
         }
         {
             const uint32_t tf = plat_ticks24();
+            if (mt_on && mt_ft >= 0) {       /* (2.2.0) prośba o ogony z poprzedniego bloku / z nut MIDI (mt_lim_on); bit zdjęty przed
+                                              * renderem (przegląd: prośba z nuty po ostatnim kawałku zostaje na następny blok) */
+                ogs_tail |= (uint8_t)(mt_tail >> mt_ft & 1u);
+                mt_tail &= (uint8_t)~(1u << mt_ft);
+            }
+            mt_insq = (uint8_t)mt_on;        /* (2.2.0, ochrona MULTI) podział wybranej (ogs_cpu2_run: mt_fsp_now) */
+            if (mt_on && mt_ft >= 0)         /* (2.2.0, etap 3) świeże głosy nowych nut wybranej (uczenie kosztu głosu) */
+                mt_nfv[mt_ft] = (uint8_t)(mt_newv(mt_ft) > 255u ? 255u : mt_newv(mt_ft));
             sq_render(e, bl, br, c);         /* silnik; SEQ i ARP dzielą blok w chwilach nut */
+            mt_insq = 0;
+            ogs_tail = 0;                    /* (2.2.0) silnik bez szkieletu go nie zeruje: nie przechodzi na inne ścieżki */
             if (mt_on && mt_ft >= 0)
                 mt_tt[mt_ft] = plat_ticks24() - tf;   /* (2.1.0) czas wybranej ścieżki (mt_ncost) */
+            else if (!mt_on)
+                so_learn(plat_ticks24() - tf);   /* (runda 3) SOLO: koszt nowej nuty (so_pred) */
 #ifdef PLAT_WEB
             if (mt_on && mt_ft >= 0 && web_ftt)  /* (2.1.2) testy: udawany (zegar symulatora stoi: 0) */
                 mt_tt[mt_ft] = web_ftt * OGS_TPCT;
 #endif
+            if (mt_on && mt_ft >= 0)         /* (2.2.0, etap 3) koszt głosu wybranej */
+                mt_vlearn(mt_ft);
         }
+        if (mt_on)                           /* (2.2.0, szeregowanie 2; ochrona MULTI) praca w tle, która czekała za wybraną, rusza teraz (obok
+                                              * perkusji, MINI i miksu) */
+            ogs_fx_bg_kick();
 #if OGS_BLKPROF
         bp_mark(1);
 #endif
@@ -117,7 +175,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 br[i] *= g;
             }
         if (mt_on) {                         /* (v0.64) MULTI: reszta ścieżek; pula efektów zajęta */
-            if (sc)                          /* (v0.90, decyzja użytkownika 2026-11-03) oscyloskop: sama wybrana ścieżka (było: cały
+            if (sc && mt_silent(bl, br, c))  /* (2.2.0) wybrana cicha: (int16) 0 bez liczenia */
+                for (i = 0; i < c; i++)
+                    scope[w++ & (SC_LEN - 1u)] = 0;
+            else if (sc)                     /* (v0.90, decyzja użytkownika 2026-11-03) oscyloskop: sama wybrana ścieżka (było: cały
                                               * miks, „wariował”, gdy ona milczy), przed głośnością i efektami */
                 for (i = 0; i < c; i++)
                     scope[w++ & (SC_LEN - 1u)] = (int16_t)(fm_clampf((bl[i] + br[i]) * 0.5f, -1.0f, 1.0f) * 32767.0f);
@@ -170,19 +231,30 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
         {
             float mu = mute_g, ms = mute_req ? -1.0f / MUTE_N : 1.0f / MUTE_N;
+            const int still = OUT_NEW && mu >= 1.0f && ms >= 0.0f && mt_xg >= 1.0f && mt_xs >= 0.0f
+                              && gain_now + (gain - gain_now) * 0.004f == gain_now;   /* (2.2.0) bez wyciszeń, głośność stoi (krok nic
+                                                  * nie zmienia): w pętli bez wygładzania i krzywych — te same liczby (bit w bit) */
+            if (still && !(sc && !mt_on) && mt_silent(bl, br, c))   /* (2.2.0) blok zer: (int32) 0, szczyt bez zmian */
+                for (i = 0; i < c; i++)
+                    lr[2 * (done + i)] = lr[2 * (done + i) + 1] = 0;
+            else if (still && !(sc && !mt_on))   /* (2.2.0) stała głośność: ta sama pętla bez wygładzania, -O2 */
+                pk = ogs_mx_out(lr + 2u * done, bl, br, c, gain_now, pk);
+            else
             for (i = 0; i < c; i++) {            /* (1.7.1) wyjście liniowe (szczyt z limitera -2 dB; ±1 tylko na wypadek klik / EQ) */
                 float l = OUT_NEW ? fm_clampf(bl[i], -1.0f, 1.0f) : OUT_LIN ? bl[i] : fm_tanhf(bl[i]);
-                float r = OUT_NEW ? fm_clampf(br[i], -1.0f, 1.0f) : OUT_LIN ? br[i] : fm_tanhf(br[i]), m;
+                float r = OUT_NEW ? fm_clampf(br[i], -1.0f, 1.0f) : OUT_LIN ? br[i] : fm_tanhf(br[i]), m = gain_now;
                 pk = fm_maxf(pk, fm_maxf(fm_fabsf(l), fm_fabsf(r)));
-                gain_now += (gain - gain_now) * 0.004f;
-                m = gain_now;
-                if (mu < 1.0f || ms < 0.0f) {    /* zapis flasha: krzywa S do zera i z powrotem */
-                    mu = fm_clampf(mu + ms, 0.0f, 1.0f);
-                    m *= mu * mu * (3.0f - 2.0f * mu);
-                }
-                if (mt_xg < 1.0f || mt_xs < 0.0f) {   /* (v0.64) MULTI: zmiana trybu / ścieżek */
-                    mt_xg = fm_clampf(mt_xg + mt_xs * (1.0f / MT_XN), 0.0f, 1.0f);
-                    m *= mt_xg * mt_xg * (3.0f - 2.0f * mt_xg);
+                if (!still) {
+                    gain_now += (gain - gain_now) * 0.004f;
+                    m = gain_now;
+                    if (mu < 1.0f || ms < 0.0f) {    /* zapis flasha: krzywa S do zera i z powrotem */
+                        mu = fm_clampf(mu + ms, 0.0f, 1.0f);
+                        m *= mu * mu * (3.0f - 2.0f * mu);
+                    }
+                    if (mt_xg < 1.0f || mt_xs < 0.0f) {   /* (v0.64) MULTI: zmiana trybu / ścieżek */
+                        mt_xg = fm_clampf(mt_xg + mt_xs * (1.0f / MT_XN), 0.0f, 1.0f);
+                        m *= mt_xg * mt_xg * (3.0f - 2.0f * mt_xg);
+                    }
                 }
                 lr[2 * (done + i)] = (int32_t)(l * m);
                 lr[2 * (done + i) + 1] = (int32_t)(r * m);
@@ -201,7 +273,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         dk_quiet = 0;
     }
     scope_w = w;
-    out_lvl = pk;
+    out_lvl = mt_void ? 0.0f : pk;           /* (2.2.0, QA zapis-pusta-scena) pusta scena: wyjście wyciszone (gain 0) — efekt, który sam szumi
+                                              * (LO-FI z szumem, FEEDBACK...), nie wstrzymuje zapisu (pk liczy się przed gałką MASTER) */
 #ifdef PLAT_WEB
     ogs_blk_t = plat_ticks24() - bt0;        /* (2.0.0) czas tego bloku dla silników (FM1 i symulator: n = APP_BLOCK) */
     if (!ogs_blk_t)
@@ -238,6 +311,12 @@ static void int_text(int32_t v, char *b, int plus)
     while (n)
         *b++ = t[--n];
     *b = 0;
+}
+OGS_UIN static void pct_text(int32_t v, char *t)   /* (2.2.0, miejsce) liczba z procentem: „45%” (było int_text + text_cat w 10 miejscach;
+                                                    * od CHANCE A:B 9 — wiersz CHANCE robi ch_cat) */
+{
+    int_text(v, t, 0);
+    text_cat(t, "%");
 }
 #include "ogs_app_05.c"
 static struct {
@@ -286,6 +365,8 @@ static struct {
     int8_t qback;                        /* (v0.65) strona chwilowa: powrót na tę stronę (-1: HOME) */
     uint8_t mod_src, mod_pg, mod_n, mod_btn;   /* (v0.65) strona MOD: źródło, strona celów, ile celów, jej przycisk */
     int8_t mod_back;                     /* skąd przyszliśmy (-1: HOME) */
+    uint8_t sq_rg;                       /* (2.2.0, przeglądy) NOTES: siatka, przy której zaznaczono zakres (SEL + SELECT), + 1:
+                                          * LOOP z zakresu przesuniętego K3 o ticki (NONE, 1/64) staje na jej liniach (bajt wyrównania) */
     uint32_t gest_at;
     int32_t glo_back;                    /* GLO: skąd przyszliśmy (drugie GLO wraca tam, na tę samą stronę) */
     uint32_t grp_at;
@@ -320,8 +401,14 @@ static struct {
     uint32_t sq_cur;                     /* NOTES: kursor (tick, w gridzie) */
     int32_t sq_low;                      /* NOTES: najniższa widoczna nuta */
     uint16_t sq_len;                     /* długość nowej nuty: ostatnio edytowana (0: grid) */
+    int16_t sq_s1;                       /* (2.2.0, przeglądy) NOTES: zaznaczony odcinek sq_s0..sq_s1 (ticki), gdy zakres na ekranie
+                                          * (sq_ra / sq_re) jest inny: szerszy przez grubszy GRID albo obcięty na brzegu wzoru po K3 (s0 == s1:
+                                          * taki jak na ekranie; bajty wyrównania) */
     uint32_t sq_moved;                   /* kiedy ruszono kursor (PLAY: widok idzie za odtwarzaniem po 2 s) */
     uint8_t st_added;                    /* wpis krokowy: coś dodane (po puszczeniu kursor dalej) */
+    uint8_t sq_k3v;                      /* (2.2.0) NOTES: po K3 widok i podświetlenie zostają przy przesuwanych nutach (PLAY nie przewija, jak
+                                          * dawny tryb MOVE) do SELECT / SEL + SELECT / innej gałki (bajt wyrównania) */
+    int16_t sq_s0;                       /* (2.2.0) początek odcinka sq_s1 (bajty wyrównania) */
     uint32_t st_mine[(SQ_NN + 31) / 32]; /* wpis krokowy: dodane w tym akordzie (nie usuwać) */
     uint8_t sqt_cur, sqt_sure;           /* okno narzędzi wzoru */
     uint8_t sqt_from;                    /* (v0.66.2) MOVE HERE FROM: ścieżka, z której nuty (gałka) */
@@ -335,7 +422,7 @@ static struct {
     uint8_t play_hold;                   /* PLAY w NOTES: krótko = od kursora, trzymany = od początku */
     uint8_t rec_hold;                    /* (v0.92) REC: krótko = nagrywanie, trzymany = strona RECORD */
     uint8_t sq_selp;                     /* (1.7.2) wysokość ostatnio podświetlonej nuty + 1 (0: jeszcze żadna; w wolnym bajcie) */
-    uint8_t mv_on;                       /* (1.8.0) NOTES: tryb MOVE (karta > MOVE): SELECT przesuwa nutę / zaznaczenie o GRID */
+    uint8_t mv_frz;                      /* (2.2.0) NOTES: zestaw zaznaczenia zamrożony przez K3 (do zmiany zaznaczenia; 1.8.0-2.1.x: tryb MOVE) */
     uint32_t rec_at;
     uint32_t play_at;
     uint32_t play_T;                     /* (1.8.2) PLAY w NOTES: tick zegara SEQ przy naciśnięciu (zegar MIDI: start od tej chwili) */
@@ -348,6 +435,17 @@ static struct {
     uint8_t redraw_roll;                 /* odtwarzanie: tylko piano roll (bez paska i chipów: mniej przesyłania) */
     uint8_t redraw;
 } ui;                                     /* (1.8.0, miejsce) bez inicjatora: .bss zamiast .data; pola niezerowe: ui_boot() */
+_Static_assert(__builtin_offsetof(__typeof__(ui), st_mine) == __builtin_offsetof(__typeof__(ui), st_added) + 4u, "ui.sq_k3v, sq_s0: RAM +0");
+_Static_assert(__builtin_offsetof(__typeof__(ui), sq_moved) == __builtin_offsetof(__typeof__(ui), sq_len) + 4u, "ui.sq_s1: RAM +0");
+_Static_assert(__builtin_offsetof(__typeof__(ui), gest_at) == __builtin_offsetof(__typeof__(ui), mod_back) + 4u, "ui.sq_rg: RAM +0");
+static __attribute__((noinline)) void ui_redraw(void) { ui.redraw = 1; }   /* (2.2.0, miejsce) ekran od nowa (było ui.redraw = 1 w 184
+                                              * miejscach) */
+static __attribute__((noinline)) void knob_off(void) { ui.knob = -1; }   /* (2.2.0, miejsce) żadna kolumna gałki nie świeci */
+static __attribute__((noinline)) void knob_lit(int32_t k)   /* (2.2.0, miejsce) kolumna gałki k świeci (jak przy kręceniu) */
+{
+    ui.knob = k;
+    ui.knob_at = plat_ms();
+}
 #include "ogs_app_06.c"
 OGS_UI void app_say(const char *a, const char *b)
 {
@@ -360,12 +458,11 @@ OGS_UI void app_say(const char *a, const char *b)
         ui.msg[1][i] = b[i];
     ui.msg[1][i] = 0;
     ui.msg_until = plat_ms() + 1300u;
-    ui.redraw = 1;
+    ui_redraw();
     if (ann_on()) {
         text_cpy(t, ui.msg[0]);
         if (ui.msg[1][0]) {
-            text_cat(t, " ");
-            text_cat(t, ui.msg[1]);
+            text_cat2(t, " ", ui.msg[1]);
         }
         ann_say(t, 0, ANN_NOW);
     }
@@ -375,12 +472,24 @@ OGS_UI static void input(void)
 {
     static uint32_t eaten;                   /* klawisze zużyte jako skróty: ich puszczenie nie gasi nuty */
     static uint8_t knote[NKEYS];             /* nuta z chwili naciśnięcia: puszczenie gasi tę samą (zmiana oktawy w
-                                              * trakcie nie zostawia wiszącej nuty ani nuty w ARP) */
-    uint32_t keys, btn = plat_buttons(), k, avail = 0, shown, pr = 0, gk;
+                                              * trakcie nie zostawia wiszącej nuty ani nuty w ARP); (2.2.0) bit 7: MIDI OUT już wyłączona */
+    static uint8_t kch;                      /* (2.2.0, przeglądy 4; sprzed zmiany) kanał MIDI OUT z poprzedniej klatki */
+    uint32_t keys, btn = plat_buttons(), k, avail = 0, shown, pr = 0, gk, kdn, kup, bdn, bup;
     int sel_shown;
     uint32_t chan = mt_ui() ? mt_ch(glob.g[G_MTFOC])   /* (v0.66.1) MULTI: MIDI OUT na kanale wybranej ścieżki (v1.0.1: z GLO) */
                   : glob.g[G_MIDICH] ? ((uint32_t)glob.g[G_MIDICH] - 1u) & 15u : 0u;   /* (2.1.0) MPE: kanał 1 */
     int32_t e;
+    if (chan != kch) {                       /* (2.2.0, przeglądy 4; sprzed zmiany, fuzz przeglądu) kanał zmieniony przy trzymanym
+                                              * klawiszu (MULTI: inna ścieżka — SEL + OP, silnik przez MIDI, HOME): jego nuta na MIDI OUT
+                                              * gaśnie na starym kanale (było: note off przy puszczeniu szedł na nowy, a nuta wisiała) */
+        for (k = 0; k < NKEYS; k++)
+            if ((ui.keys & ~eaten) >> k & 1u && !(knote[k] & 0x80u)) {
+                if (glob.g[G_MIDIOUT] && !sqg.arp_on)
+                    plat_midi_send(0x08u | (0x80u | kch) << 8 | (uint32_t)knote[k] << 16, TO_USB);
+                knote[k] |= 0x80u;
+            }
+        kch = (uint8_t)chan;
+    }
     ko_in(btn, chan);                        /* (1.5.1) CONTROLS OUT: przyciski, MASTER */
     for (k = 0; k < NB; k++)                 /* (v1.3.0) MIDI LEARN: przyciski z kontrolera; kliknięcie = jedna klatka (kolejne: co drugą) */
         if (lr_pc[k] != lr_ps[k] && !(ui.btn >> k & 1u)) {
@@ -392,6 +501,11 @@ OGS_UI static void input(void)
     lr_frame(btn);
     touch_poll();
     keys = touch_keys();
+    kdn = keys & ~ui.keys;                   /* (2.2.0, miejsce: pamiec.md pkt 10) zbocza klawiszy i przycisków raz (ui.keys / ui.btn
+                                              * zmieniają się dopiero na końcu input): naciśnięte / puszczone w tej klatce */
+    kup = ui.keys & ~keys;
+    bdn = btn & ~ui.btn;
+    bup = ui.btn & ~btn;
     if (mt_ui() && ui.page != V_HOME && ui.page != V_ENGP && ui.page != V_MTL && ui.page != V_SCN)   /* (v0.85) poza głównym ekranem i oknami: kursor na wybranej (strony jej silnika) */
         mt_cur = (uint8_t)glob.g[G_MTFOC];
     ctl.dsemi = (int8_t)(DTUNE + glob.g[G_TRANSP]);   /* (v0.56) perkusja: przestrojenie; (2.0.1) DRUM TUNE, nie oktawa klawiatury */
@@ -402,7 +516,7 @@ OGS_UI static void input(void)
     sq_drum = ENG_GRP[set.eng] == EG_DRUM;   /* (v0.57) SEQ: MUTE / SOLO wierszy, rolki rosną */
     if (ui.sq_pg == SQ_RACK && !sq_drum) {   /* (v0.57) silnik zmieniony na nie-perkusję: RACK -> NOTES */
         ui.sq_pg = SQ_NOTES;
-        ui.redraw = 1;
+        ui_redraw();
     }
     if (ui.sel_hold && ui.page >= V_HOME)
         avail = label_avail();
@@ -416,7 +530,7 @@ OGS_UI static void input(void)
         }
         if (ui.cp_k == k + 1u && !(keys & bit))   /* (v0.92) kopia dźwięku: pierwszy klawisz puszczony */
             ui.cp_k = 0;
-        if (ENG_GRP[set.eng] == EG_DRUM && ui.sel_hold && (keys & bit) && !(ui.keys & bit) && rk_row_of((uint32_t)note) >= 0
+        if (ENG_GRP[set.eng] == EG_DRUM && ui.sel_hold && (kdn & bit) && rk_row_of((uint32_t)note) >= 0
             && !(ui.page == V_SEQ && ui.sq_pg == SQ_NOTES) && !sel_keys_own()) {   /* (NOTES: SEL + klawisze = nuty w kursorze) */
             if (ui.cp_k && (keys >> (ui.cp_k - 1u) & 1u)) {   /* (v0.92, decyzja użytkownika 2026-11-04) SEL + trzymany + ten: kopia */
                 eaten |= bit;
@@ -426,14 +540,14 @@ OGS_UI static void input(void)
             }
             ui.cp_k = (uint8_t)(k + 1u);         /* pierwszy: dalej jak zawsze (wybór dźwięku, RACK: wiersz i odsłuch) */
         }
-        if (ui.sel_hold && sq_sel_trk() && (keys & bit) && !(ui.keys & bit)
+        if (ui.sel_hold && sq_sel_trk() && (kdn & bit)
             && key_label(k) >= K_OP1 && key_label(k) <= K_OP4) {   /* (v0.90) SEL + OP1-4 w SEQ (MULTI): ścieżka T1-T4 (było SEQ + OP) */
             eaten |= bit;
             ui.sel_used = 1;
             sq_track_go(key_label(k) - K_OP1);
             continue;
         }
-        if (ui.grp_hold == B_SEQ + 1u && mt_ui() && (keys & bit) && !(ui.keys & bit)
+        if (ui.grp_hold == B_SEQ + 1u && mt_ui() && (kdn & bit)
             && key_label(k) >= K_OP1 && key_label(k) <= K_OP4) {   /* (1.6.0, K65 / P63) SEQ trzymany + OP1-4: MUTE T1-T4 (bez nuty;
                                                                     * SEQ nie otwiera już ustawień ani strony przy puszczeniu) */
             eaten |= bit;
@@ -441,7 +555,7 @@ OGS_UI static void input(void)
             mt_mute(key_label(k) - K_OP1);
             continue;
         }
-        if (ui.arp_hold && mt_ui() && (keys & bit) && !(ui.keys & bit)
+        if (ui.arp_hold && mt_ui() && (kdn & bit)
             && key_label(k) >= K_OP1 && key_label(k) <= K_OP4) {   /* (1.8.0, P77) ARP trzymany + OP1-4: KEYS LAYER T1-T4 (bez nuty; ARP
                                                                     * nie przełącza się i nie otwiera ustawień) */
             eaten |= bit;
@@ -449,14 +563,14 @@ OGS_UI static void input(void)
             mt_layer(key_label(k) - K_OP1);
             continue;
         }
-        if ((bit & gk) && (keys & bit) && !(ui.keys & bit)) {   /* (v0.65) LFO / ENV trzymany + OP: strona MOD */
+        if ((bit & gk) && (kdn & bit)) {   /* (v0.65) LFO / ENV trzymany + OP: strona MOD */
             eaten |= bit;
             ui.gest_src = (uint8_t)((ui.gest_src & 0xF0u) | (uint32_t)key_label(k));
             ui.gest_used = 1;
             mod_open(ui.gest_src);
             continue;
         }
-        if (rk_on() && (keys & bit) && !(ui.keys & bit) && !(bit & avail)) {   /* (v0.57) RACK */
+        if (rk_on() && (kdn & bit) && !(bit & avail)) {   /* (v0.57) RACK */
             const int32_t w = rk_row_of((uint32_t)note);   /* biały klawisz 0-15 (perkusja: bez oktawy) */
             if (ui.pf_hold || ui.arp_hold) {     /* FX / ARP trzymany + biały klawisz: MUTE / SOLO wiersza */
                 eaten |= bit;
@@ -483,7 +597,7 @@ OGS_UI static void input(void)
             }
             ui.sel_used = 1;
         }
-        if ((ui.pf_hold || ui.page == V_PERF) && mt_ui() && (keys & bit) && !(ui.keys & bit)) {   /* (v0.47) FX trzymany + klawisz:
+        if ((ui.pf_hold || ui.page == V_PERF) && mt_ui() && (kdn & bit)) {   /* (v0.47) FX trzymany + klawisz:
                                                                           * PERFORM, bez nuty; (v0.74) tylko w MULTI; (1.8.0) na ekranie
                                                                           * PERFORM klawisze zawsze = efekty (też bez FX: otwarty, P73) */
             eaten |= bit;
@@ -494,33 +608,34 @@ OGS_UI static void input(void)
             pf_key(k, 0);
         /* (v1.4.2, decyzja użytkownika 2026-11-07) perkusja: F#5 jak OP1-OP6 — SEL + F#5 = ENV, bez SEL gra; w RACK od razu strona
          * (label_pages wyżej). Do v1.4.1: bez SEL = ENV na każdej stronie */
-        if ((bit & avail) && (keys & bit) && !(ui.keys & bit)) {
+        if ((bit & avail) && (kdn & bit)) {
             eaten |= bit;
             label_key(key_label(k));
             ui.sel_used = 1;
             continue;
         }
-        if (ui.sel_hold && ui.page == V_SEQ && ui.sq_pg == SQ_NOTES && !ui.gp_on && (keys & bit) && !(ui.keys & bit)) {
+        if (ui.sel_hold && ui.page == V_SEQ && ui.sq_pg == SQ_NOTES && !ui.gp_on && (kdn & bit)) {
             eaten |= bit;                        /* NOTES: SEL trzymany + klawisz = nuta w kursorze (dodaj / usuń); (v0.90) w MULTI OP1-4: ścieżka (wyżej) */
             sq_toggle((uint32_t)note, key_vel(k));
             ui.sel_used = 1;
             continue;
         }
-        if (ui.page == V_SEQ && ui.sq_pg == SQ_REC && !(sq.rec && sq.play) && (keys & bit) && !(ui.keys & bit)) {
+        if (ui.page == V_SEQ && ui.sq_pg == SQ_REC && !(sq.rec && sq.play) && (kdn & bit)) {
             eaten |= bit;                        /* (v1.1.0) RECORD: klawisz = TAP TEMPO, bez nuty (nagrywanie na żywo: gra jak zawsze) */
             rc_tap();
             continue;
         }
-        if (ENG_GRP[set.eng] == EG_DRUM && !rk_on() && (keys & bit) && !(ui.keys & bit) && !sel_keys_own()
+        if (ENG_GRP[set.eng] == EG_DRUM && !rk_on() && (kdn & bit) && !sel_keys_own()
             && (ui.sel_hold || ui.page >= V_HOME)) {   /* perkusja: SEL trzymany + biały klawisz = wybór dźwięku bez grania;
                                                           * (v0.90, decyzja użytkownika 2026-11-03) napis też przy graniu (HOME, strony) */
             int32_t L = set.eng == ENG_MORPH ? mp_select(note) : set.eng == ENG_DUAL ? du_select(note) : dm_select(note);
             if (L >= 0) {
-                char t[12] = "SOUND ", n[4];
+                char t[12];
+                text_cpy(t, "SOUND ");           /* (2.2.0, miejsce) było char t[12] = "SOUND ": kopia wzoru bajt po bajcie (84 B) */
                 int_cat(t, L + 1, 0);
                 app_say(t, "SELECTED");
             }
-            ui.redraw = 1;
+            ui_redraw();
             if (ui.sel_hold) {
                 eaten |= bit;
                 ui.sel_used = 1;
@@ -532,30 +647,30 @@ OGS_UI static void input(void)
                 eaten &= ~bit;
             continue;
         }
-        if ((keys & bit) && !(ui.keys & bit)) {
+        if (kdn & bit) {
             v = key_vel(k);
             knote[k] = (uint8_t)note;
             if (glob.g[G_LOCAL])                 /* GLO LOCAL OFF: klawisze tylko do MIDI (dźwięk wraca z DAW); (1.8.0) EV_KEY: KEYS LAYER */
                 ev_push(EV_ON(note, v) | EV_KEY(53u + k));
             if (glob.g[G_MIDIOUT] && !sqg.arp_on)   /* z ARP na MIDI idą nuty arpeggiatora */
                 plat_midi_send(0x09u | (0x90u | chan) << 8 | (uint32_t)note << 16 | v << 24, TO_USB);
-        } else if (!(keys & bit) && (ui.keys & bit)) {
-            note = knote[k];
+        } else if (kup & bit) {
+            note = knote[k] & 0x7F;
             if (glob.g[G_LOCAL])
                 ev_push(EV_OFF(note));
-            if (glob.g[G_MIDIOUT] && !sqg.arp_on)
+            if (glob.g[G_MIDIOUT] && !sqg.arp_on && !(knote[k] & 0x80u))
                 plat_midi_send(0x08u | (0x80u | chan) << 8 | (uint32_t)note << 16, TO_USB);
         }
     }
-    sq_keys(keys & ~ui.keys & ~eaten, ui.keys & ~keys, keys & ~eaten);   /* NOTES: wpis krokowy, zaznaczenie */
+    sq_keys(kdn & ~eaten, kup, keys & ~eaten);   /* NOTES: wpis krokowy, zaznaczenie */
     press_keys = (float)pr / 127.0f;
-    if (ui.mode_until && (btn & ~ui.btn)) {  /* (v0.86) napis SOLO / MULTI: każdy przycisk (i gałka) go zamyka */
+    if (ui.mode_until && bdn) {  /* (v0.86) napis SOLO / MULTI: każdy przycisk (i gałka) go zamyka */
         ui.mode_until = 0;
-        ui.redraw = 1;
+        ui_redraw();
     }
     {                                        /* SEL: w oknach zatwierdza od razu; na stronie przy puszczeniu (MORE) */
         uint32_t bit = 1u << B_SEL;
-        if ((btn & bit) && !(ui.btn & bit)) {
+        if (bdn & bit) {
             ui.browse = 0;
             if (ui.page == V_ALLP || ui.page == V_SCN || ui.page == V_LRN || ui.page == V_ENGP || ui.page == V_LAB) {   /* (v1.0.2) ALL PRESETS: OK przy
                                                             * puszczeniu, trzymany = usuń USER; w oknie DELETE?: tak; (v1.1.2) lista scen tak
@@ -583,14 +698,14 @@ OGS_UI static void input(void)
                 ui.sel_hold = 1;
                 ui.sel_used = 0;
                 ui.sel_at = plat_ms();
-                ui.redraw = 1;
+                ui_redraw();
             }
-        } else if (!(btn & bit) && (ui.btn & bit) && ui.allp_sel) {
+        } else if ((bup & bit) && ui.allp_sel) {
             const int ok = ui.allp_sel == 1; /* (1.8.0, pkt 35) 2: SEL + gałka (efekty zostały): puszczenie nic nie robi */
             ui.allp_sel = 0;                 /* (v1.0.2) krótko (albo trzymany na nie-USER): OK; trzymany na USER: okno DELETE? */
             if (ok && (ui.page == V_ALLP || ui.page == V_SCN || ui.page == V_LRN || ui.page == V_ENGP || ui.page == V_LAB))
                 save_ok();
-        } else if (!(btn & bit) && (ui.btn & bit) && ui.sel_hold) {
+        } else if ((bup & bit) && ui.sel_hold) {
             ui.sel_hold = 0;
             ui.cp_k = 0;
             if (st_frz) {                        /* (1.8.0) STRETCH: po puszczeniu SEL zaznaczenie znowu = nuty w zakresie */
@@ -599,13 +714,13 @@ OGS_UI static void input(void)
             }
             if (!ui.sel_used && plat_ms() - ui.sel_at < 500u)
                 sel_cycle();
-            ui.knob = -1;
-            ui.redraw = 1;
+            knob_off();
+            ui_redraw();
         }
     }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
-        if (!(btn & bit) || (ui.btn & bit) || k == B_SEL)
+        if (!(bdn & bit) || k == B_SEL)
             continue;
         ui.browse = 0;                       /* każdy przycisk to akcja: SELECT z HOME już nie wraca sam */
         switch (k) {
@@ -613,7 +728,7 @@ OGS_UI static void input(void)
         case B_OCTUP:
             if (ui.page == V_NAME) {
                 ui.cur = clamp(ui.cur + (k == B_OCTUP ? 1 : -1), 0, NAME_LEN - 1);
-                ui.redraw = 1;
+                ui_redraw();
             } else if (ui.page == V_PERF) {  /* (v0.91) PERFORM: bank EFFECTS / CURVES */
                 ui.pf_bank ^= 1u;
                 app_say("PERFORM", ui.pf_bank ? "CURVES" : "EFFECTS");
@@ -637,7 +752,7 @@ OGS_UI static void input(void)
                 ui.gest_used = 0;
                 ui.gest_src = (uint8_t)((k == B_LFO ? GEST_LFO : GEST_ENV) | GEST_DEF);
                 ui.gest_at = plat_ms();
-                ui.redraw = 1;
+                ui_redraw();
                 break;
             }
             if (ui.page >= V_HOME || PANEL_PAGE(ui.page) || ui.page == V_GLO || ui.page == V_MOD) {   /* też FX, SEQ ... */
@@ -708,7 +823,7 @@ OGS_UI static void input(void)
         default: app_say("SOON", ""); break;
         }
     }
-    if (ui.pf_stay == 2u && (btn & ~ui.btn & ~(1u << B_FX)))   /* (1.8.0) otwarty PERFORM: FX + inny przycisk (SEL, OCT ...) to nie
+    if (ui.pf_stay == 2u && (bdn & ~(1u << B_FX)))   /* (1.8.0) otwarty PERFORM: FX + inny przycisk (SEL, OCT ...) to nie
                                                                * kliknięcie FX (puszczony nie zamyka) */
         ui.pf_used = 1;
     for (k = 0; k < NE; k++) {
@@ -727,7 +842,7 @@ OGS_UI static void input(void)
             continue;
         if (ui.mode_until) {
             ui.mode_until = 0;
-            ui.redraw = 1;
+            ui_redraw();
         }
         if (btn >> B_HOME & 1u)                  /* (v0.86) HOME trzymany + gałka: bez SOLO / MULTI i okna ENGINE */
             ui.home_used = 1;
@@ -745,7 +860,7 @@ OGS_UI static void input(void)
                     id = sec_jump(id, e);
                 keep_fx = (uint8_t)fx_keep();    /* (1.8.0, pkt 35) SEL trzymany: z obecnymi efektami */
                 preset_go(id);
-                ui.redraw = 1;
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_FX) {
@@ -755,18 +870,14 @@ OGS_UI static void input(void)
             if (ui.page == V_SEQ) {          /* SELECT: w lewo / w prawo po krokach; (v0.89) SEL + SELECT: zaznaczenie zakresu */
                 if (ui.sq_pg == SQ_RACK && ui.sel_hold) {   /* (v0.88) RACK: SEL + SELECT = kursor lewo / prawo po krokach */
                     ui.sel_used = 1;
-                    ui.rk_step = (uint16_t)clamp((int32_t)(ui.rk_step % rk_steps()) + (e > 0 ? 1 : -1), 0, (int32_t)rk_steps() - 1);
+                    ui.rk_step = (uint16_t)step1((int32_t)(ui.rk_step % rk_steps()), e, (int32_t)rk_steps() - 1);
                     ui.sq_moved = plat_ms();
-                    ui.redraw = 1;
+                    ui_redraw();
                 } else if (ui.sq_pg == SQ_RACK) {   /* (v0.57) RACK: wiersz (dźwięk) */
-                    ui.rk_row = (uint8_t)clamp((int32_t)ui.rk_row + (e > 0 ? 1 : -1), 0, 15);
+                    ui.rk_row = (uint8_t)step1((int32_t)ui.rk_row, e, 15);
                     rk_view();
                 } else if (ap_mvl()) {       /* (1.8.0) AUTO, tryb MOVE: SELECT o GRID, SEL + SELECT o krok */
                     ap_move(e);
-                } else if (mv_live()) {      /* (1.8.0) tryb MOVE: SELECT o GRID, SEL + SELECT o tick */
-                    if (ui.sel_hold)
-                        ui.sel_used = 1;
-                    sq_move(e, ui.sel_hold);
                 } else if (gp_live()) {      /* (glide) edycja skoków: kursor po nucie (SEL + SELECT: nic); (1.8.0, pkt 8) tryb MOVE
                                               * skoku: SELECT o GRID, SEL + SELECT o tick */
                     if (ui.sel_hold)
@@ -786,19 +897,19 @@ OGS_UI static void input(void)
             if (ui.page == V_SQN) {          /* karta nuty: wiersz */
                 ui.sqn_row = (uint8_t)clamp((int32_t)ui.sqn_row + e, 0, ui.sq_pg == SQ_AUTO ? 3 : ui.gp_on ? GP_NC - 1 : NSN - 1);   /* (1.6.0)
                                                                                                             * AUTO: 4; (glide) karta skoku: 3 */
-                ui.redraw = 1;
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_SQT) {
-                ui.sqt_cur = (uint8_t)clamp((int32_t)ui.sqt_cur + (e > 0 ? 1 : -1), 0, NST - 1);
+                ui.sqt_cur = (uint8_t)step1((int32_t)ui.sqt_cur, e, NST - 1);
                 ui.sqt_sure = 0;
-                ui.redraw = 1;
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_ARP) {          /* SELECT: strona 1 / 2 / 3 (jak strony EDIT) */
-                ui.arp_more = (uint8_t)clamp((int32_t)ui.arp_more + (e > 0 ? 1 : -1), 0, ARP_NPG - 1);
-                ui.knob = -1;
-                ui.redraw = 1;
+                ui.arp_more = (uint8_t)step1((int32_t)ui.arp_more, e, ARP_NPG - 1);
+                knob_off();
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_FXL) {          /* lista efektów: EMPTY na górze */
@@ -810,14 +921,14 @@ OGS_UI static void input(void)
                 continue;
             }
             if (ui.page == V_LAB) {          /* (2.1.2) LAB: strony LAB / LOCKS / (FM6) DX7 */
-                lab.pg = (uint8_t)clamp((int32_t)lab.pg + (e > 0 ? 1 : -1), 0, 1);
-                ui.knob = -1;
-                ui.redraw = 1;
+                lab.pg = (uint8_t)step1((int32_t)lab.pg, e, 1);
+                knob_off();
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_SCN) {          /* (v0.86) lista scen */
-                ui.scn_cur = (uint8_t)clamp((int32_t)ui.scn_cur + (e > 0 ? 1 : -1), 0, SCN_N - 1);
-                ui.redraw = 1;
+                ui.scn_cur = (uint8_t)step1((int32_t)ui.scn_cur, e, SCN_N - 1);
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_ENGP) {         /* okno ENGINE: SELECT po kolei */
@@ -835,39 +946,39 @@ OGS_UI static void input(void)
             if (ui.page == V_CPY) {          /* (v0.92) kopia dźwięku: TAK / NIE */
                 if (e & 1)
                     ui.cp_yes ^= 1u;
-                ui.redraw = 1;
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_RESET) {        /* FACTORY RESET: co (przed potwierdzeniem) */
                 if (!ui.reset_sure)
                     ui.reset_opt = (uint8_t)((ui.reset_opt + e % 3 + 3) % 3);
-                ui.redraw = 1;
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_INFO || ui.page == V_NOTE)
                 continue;
             if (ui.page == V_LRN) {          /* (v1.3.0) MIDI LEARN: wiersz */
                 if (!ui.lr_on)
-                    ui.lr_cur = (uint8_t)clamp((int32_t)ui.lr_cur + (e > 0 ? 1 : -1), 0, LR_N - 1);
-                ui.redraw = 1;
+                    ui.lr_cur = (uint8_t)step1((int32_t)ui.lr_cur, e, LR_N - 1);
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_NAME) {         /* okno nazwy: (1.7.2, decyzja użytkownika 2026-11-13) SELECT = kursor (było: litera;
                                               * OCT- / OCT+ dalej też kursor), K1 = litera */
-                ui.cur = clamp(ui.cur + (e > 0 ? 1 : -1), 0, NAME_LEN - 1);
-                ui.redraw = 1;
+                ui.cur = step1(ui.cur, e, NAME_LEN - 1);
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_SAVE) {         /* okno SAVE: SELECT przełącza NADPISZ / NOWY; (1.6.0) FM6: w kółko z SEND AS DX7 */
                 const uint32_t nn = save_n();
                 ui.save_new = (uint8_t)((ui.save_new + (e > 0 ? 1u : nn - 1u)) % nn);
-                ui.redraw = 1;
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_IMPORT) {       /* okno IMPORT: miejsce 1-8 (DX7, CZ od v0.53 też) */
                 int32_t nb = ui.imp_cz ? NCZB_USE : NSYX_USE;
                 ui.imp_slot = (ui.imp_slot + e % nb + nb) % nb;
-                ui.redraw = 1;
+                ui_redraw();
                 continue;
             }
             if (ui.page == V_HOME) {
@@ -901,7 +1012,7 @@ OGS_UI static void input(void)
             else if (ui.page == V_ALLP) {    /* ALL PRESETS: ALGO po silnikach (v0.37, jak po grupach w oknie ENGINE) */
                 keep_fx = (uint8_t)fx_keep();    /* (1.8.0, pkt 35) SEL trzymany: z obecnymi efektami */
                 preset_go(eng_jump(preset_now(), e));
-                ui.redraw = 1;
+                ui_redraw();
             }
             else if (ui.page == V_SEQ && ui.sel_hold) {   /* SEQ: SEL trzymany + ALGO = długość wzoru; (v0.88) co beat / krok / takt: OPTIONS */
                 ui.sel_used = 1;
@@ -912,25 +1023,27 @@ OGS_UI static void input(void)
                     sq_len_turn(e);
             } else if (ui.page == V_SEQ && ui.sq_pg == SQ_RACK) {   /* (v0.57) RACK: ALGO = strona kroków (po 16) */
                 const int32_t np = (int32_t)(rk_steps() + 15u) / 16;
-                const int32_t pg = clamp((int32_t)(ui.rk_step % rk_steps()) / 16 + (e > 0 ? 1 : -1), 0, np - 1);
+                const int32_t pg = step1((int32_t)(ui.rk_step % rk_steps()) / 16, e, np - 1);
                 char t[16], n[6];
                 rk_goto((uint32_t)pg);
                 ui.sq_moved = plat_ms();
-                int_text(pg * 16 + 1, t, 0);
-                text_cat(t, "-");
+                int_suf(t, pg * 16 + 1, 0, "-");
                 int_cat(t, pg * 16 + 16, 0);
                 app_say("STEPS", t);
-                ui.redraw = 1;
+                ui_redraw();
             } else if (ui.page == V_SEQ && sq_roll()) {   /* NOTES (i AUTO): ALGO = GRID (jak snap w FL); (1.7.2) kolejność 1/1, 1/2,
-                                                       * 1/4 ... 1/32 (numery 7, 6, 0 ... 5), w prawo drobniej */
-                const int32_t r = clamp((sqp.grid >= 6u ? 7 - (int32_t)sqp.grid : (int32_t)sqp.grid + 2) + (e > 0 ? 1 : -1), 0, 7);
-                int32_t g = r < 2 ? 7 - r : r - 2;
+                                                       * 1/4 ... 1/32 (numery 7, 6, 0 ... 5), w prawo drobniej; (2.2.0) dalej 1/64, NONE
+                                                       * (8, 9), na NONE stoi */
+                const int32_t r = step1((sqp.grid >= 8u ? (int32_t)sqp.grid : sqp.grid >= 6u ? 7 - (int32_t)sqp.grid
+                                         : (int32_t)sqp.grid + 2), e, 9);
+                int32_t g = r >= 8 ? r : r < 2 ? 7 - r : r - 2;
                 if (g != sqp.grid) {
+                    const uint32_t og = sq_grid();
                     sqp.grid = (uint8_t)g;
                     sq_changed();
-                    sq_cursor((int32_t)ui.sq_cur);
+                    sq_regrid(og);                   /* (2.2.0, przegląd) NOTES: nuta i zaznaczenie zostają (było: sq_cursor) */
                 }
-                app_say("GRID", L_GRID[sqp.grid]);
+                app_say("GRID", SS(L_GRID[sqp.grid]));
             } else {
                 algo_turn(e);
             }
@@ -944,7 +1057,7 @@ OGS_UI static void input(void)
         uint32_t b = ui.gest - 1u;
         int used = ui.gest_used, lng = plat_ms() - ui.gest_at >= 400u;
         ui.gest = 0;
-        ui.redraw = 1;
+        ui_redraw();
         if (!used && ui.page == V_MOD) {     /* (v0.65) strona MOD: jej przycisk zamyka, drugi idzie do swojej sekcji */
             const uint32_t own = ui.mod_btn;
             mod_close();
@@ -960,17 +1073,17 @@ OGS_UI static void input(void)
             }
         }
     }
-    if (!(btn >> B_HOME & 1u) && (ui.btn >> B_HOME & 1u) && ui.home_pend) {
+    if ((bup >> B_HOME & 1u) && ui.home_pend) {
         ui.home_pend = 0;
         if (!ui.home_used && ui.page == V_HOME)
             engine_open();
     }
     if (ui.home_hold && (!(btn >> B_HOME & 1u) || ui.home_used)) {
         ui.home_hold = 0;
-        ui.redraw = 1;
+        ui_redraw();
     }
     if (keys != ui.keys || btn != ui.btn) {
-        ui.redraw = 1;
+        ui_redraw();
         ui.input_at = plat_ms();
     }
     ui.keys = keys;
@@ -990,7 +1103,7 @@ OGS_UI static void input(void)
         const uint8_t h = (uint8_t)mt_vl();
         if (h != selh_was) {
             selh_was = h;
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     {
@@ -1098,8 +1211,7 @@ static void speak(void)
     if (ann_on() && ann_where()) {
         char t[64], nm[24];
         text_cpy(t, "OG SYNTH ");
-        text_cat(t, E->name);
-        text_cat(t, ". ");
+        text_cat2(t, E->name, ". ");
         cur_name(nm);
         text_cat(t, nm);
         ann_say(t, 0, ANN_NOW);
@@ -1121,7 +1233,7 @@ void app_ui_init(void)
         lcd_fill(0, 0, 240, 240, C_BLACK);
     }
     glob_apply();                            /* krzywe klawiszy po touch_on; (2.0.2) po logo: tło motywu od pierwszej strony */
-    ui.redraw = 1;
+    ui_redraw();
 }
 #include "ogs_app_11.c"
 OGS_UI void app_frame(void)
@@ -1154,7 +1266,7 @@ OGS_UI void app_frame(void)
         const int32_t d = drum_page_lane();
         if (d != lane) {
             lane = d;
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     /* czas PO wejściu: gałka zapisuje quick_at / sel_at... plat_ms() z obsługi; wzięty wcześniej now bywał o 1 ms
@@ -1167,7 +1279,7 @@ OGS_UI void app_frame(void)
             return;
         splash_on = 0;
         lcd_fill(0, 0, 240, 240, C_BLACK);
-        ui.redraw = 1;
+        ui_redraw();
     }
     {                                        /* GLO SCREEN OFF: ekran czarny po czasie bez dotyku panelu */
         uint32_t off = SCROFF_S[glob.g[G_SCROFF]] * 1000u;
@@ -1187,7 +1299,7 @@ OGS_UI void app_frame(void)
                 lcd_fill(0, 0, 240, 240, C_BLACK);
             }
 #endif
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     out_unmute();                            /* zapisy flasha z poprzedniej klatki zrobione: dźwięk wraca płynnie */
@@ -1196,14 +1308,14 @@ OGS_UI void app_frame(void)
     if (pend_preset >= 0 && (dk_quiet || !eng_sounding() || preset_eng(pend_preset) != set.eng)) {
         int32_t id = pend_preset;            /* preset czekał na przygaszenie: teraz (cisza, bez trzasku) */
         preset_go(id);
-        ui.redraw = 1;
+        ui_redraw();
     }
     {
         static uint32_t dk_seen;
         if (dk_done != dk_seen) {            /* przełącznik wszedł przy zerze: gwiazdka SAVE od nowa */
             dk_seen = dk_done;
             EDT(set.eng) = (uint8_t)snap_differs(set.eng);
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     {                                        /* Program Change: n-ty preset bieżącego silnika (0 = INIT); (2.1.0, P92) z Bankiem: silnik,
@@ -1217,7 +1329,7 @@ OGS_UI void app_frame(void)
             } else if (*(volatile uint16_t *)&mt_seen == mt_ver && mt_ft == pc_pt && eng_ready()) {
                 preset_go(pc_pend);
                 pc_pend = -1;
-                ui.redraw = 1;
+                ui_redraw();
             }
         } else if (mt_ui() && pend_preset < 0) {   /* następna ścieżka z kolejki (po jednej; czekający preset najpierw) */
             for (t = 0; t < MT_N; t++)
@@ -1233,7 +1345,7 @@ OGS_UI void app_frame(void)
                                              /* (v1.1.2) też scena; (2.0.2) też brzmienie z banku DX7 / CZ */
         ui.allp_sel = 0;                     /* (v1.0.2) ALL PRESETS: SEL trzymany 0,8 s na USER = okno DELETE? */
         ui.allp_del = (uint8_t)(ui.page == V_ALLP && bank_of(CUR) >= 0 ? 2 : 1);
-        ui.redraw = 1;
+        ui_redraw();
     }
     if (ui.allp_sel == 1 && ui.page == V_LAB && now - ui.sel_at >= SEL_EQ_MS) {   /* (2.1.2) LAB: SEL trzymany = A z powrotem */
         ui.allp_sel = 2;
@@ -1249,7 +1361,7 @@ OGS_UI void app_frame(void)
     if (ui.page == V_LAB && (set.eng != lab.eng || CUR != lab.a || imp_lab)) {   /* (2.1.2) silnik albo preset zmieniony (MIDI, SysEx, PRESETS),
                                                                          * (przegląd) brzmienie z SysEx: LAB zamknięty (A = brzmienie z wejścia) */
         ui.page = V_HOME;
-        ui.redraw = 1;
+        ui_redraw();
     }
     imp_lab = 0;
     if (lab.op && (dk_quiet || !eng_sounding()))   /* (2.1.2) LAB: zmiana przy ciszy */
@@ -1276,7 +1388,7 @@ OGS_UI void app_frame(void)
     }
     if (ui.mode_until && now >= ui.mode_until) {
         ui.mode_until = 0;
-        ui.redraw = 1;
+        ui_redraw();
     }
     {                                        /* (v0.31) efekty w 16 bitach: zmiana = nowa klatka, pierwszy = komunikat 3 s */
         static uint32_t lo_seen;
@@ -1286,11 +1398,11 @@ OGS_UI void app_frame(void)
             if (lo && !lo_seen)
                 lo_note_until = (now + 3000u) | 1u;
             lo_seen = lo;
-            ui.redraw = 1;
+            ui_redraw();
         }
         if (lo_note_until && (int32_t)(now - lo_note_until) >= 0) {
             lo_note_until = 0;
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     if (ui.page == V_FX) {                   /* ostrzeżenie CPU: zmiana stanu = nowa klatka */
@@ -1298,7 +1410,7 @@ OGS_UI void app_frame(void)
         uint8_t h = plat_cpu_pct() >= 80u;
         if (h != heavy) {
             heavy = h;
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     if (ui.rec_hold) {                       /* (v0.92) REC: puszczony przed 400 ms = nagrywanie, trzymany = RECORD (drugi raz: z powrotem) */
@@ -1344,7 +1456,7 @@ OGS_UI void app_frame(void)
                     ui.pf_stay = 2;
                 else if (ui.pf_stay == 2u ? !ui.pf_used && now - ui.pf_at < 300u : !(ui.pf_latch ? 0u : ui.pf_keys) && !ui.cv_held)
                     pf_leave();
-                ui.redraw = 1;
+                ui_redraw();
             } else if (!ui.pf_used)
                 fx_press();
         } else if (ui.page != V_PERF && now - ui.pf_at >= 300u && !rk_on()) {   /* (v0.57) RACK: FX + klawisz = MUTE */
@@ -1386,24 +1498,28 @@ OGS_UI void app_frame(void)
             }
         }
     }
+    if (!sq.play)                            /* (2.2.0, przegląd) widok stoi po K3 tylko w trakcie grania: K3 przy STOP, potem
+                                              * PLAY (też z MIDI) — widok za głowicą jak w int-230 (było: stał do SELECT / innej gałki) */
+        ui.sq_k3v = 0;
     if (ui.page == V_SEQ && sq.play) {       /* odtwarzanie: linia w piano rollu (co 1/32), widok za nią po 2 s */
         static uint32_t at;
         uint32_t p = sq.pos / 12u;
         if (p != at) {
             at = p;
-            if (sq_roll() && !ui.gp_on && !ui.mv_on && !ap_mv && now - ui.sq_moved > 2000u && sq.pos / sq_span() != ui.sq_cur / sq_span()) {
+            if (sq_roll() && !ui.gp_on && !ap_mv && !ui.sq_k3v && now - ui.sq_moved > 2000u && sq.pos / sq_span() != ui.sq_cur / sq_span()) {
                 if (ui.sq_note >= 0)             /* (1.8.0, pkt 31) jak ruch kursora: nuta najbliższa wysokością (było: wybór znikał,
-                                                  * a następny K2 wpisywał nową nutę); edycja glide i MOVE: widok stoi */
+                                                  * a następny K2 wpisywał nową nutę); edycja glide, AUTO MOVE i (2.2.0) po K3 w NOTES:
+                                                  * widok stoi (K3 dalej przesuwa te same nuty, jak dawny tryb MOVE) */
                     ui.sq_selp = (uint8_t)(sqp.n[ui.sq_note].note + 1u);
                 ui.sq_cur = sq.pos / sq_span() * sq_span();   /* widok: takty, które grają */
                 if (!ui.sq_rng)
                     ui.sq_note = sq_cell_near(ui.sq_selp);
                 sq_pick(0);
-                ui.redraw = 1;
+                ui_redraw();
             } else if (ui.sq_pg == SQ_RACK) {   /* (v0.57) RACK: strona kroków za odtwarzaniem */
                 if (sq.pos / RK_T / 16u != ui.rk_step % rk_steps() / 16u) {   /* (v0.87) od razu, bez czekania 2 s */
                     rk_goto(sq.pos / RK_T / 16u);
-                    ui.redraw = 1;
+                    ui_redraw();
                 } else {
                     ui.redraw_roll = 1;
                 }
@@ -1411,12 +1527,12 @@ OGS_UI void app_frame(void)
                 static uint32_t bar;
                 if (sq.pos / SQ_BAR != bar) {     /* nowy takt: pasek u góry też */
                     bar = sq.pos / SQ_BAR;
-                    ui.redraw = 1;
+                    ui_redraw();
                 } else {
                     ui.redraw_roll = 1;          /* sama linia odtwarzania: tylko roll */
                 }
             } else {
-                ui.redraw = 1;
+                ui_redraw();
             }
         }
     }
@@ -1454,7 +1570,7 @@ OGS_UI void app_frame(void)
             if (live)
                 anim_kick();
             else
-                ui.redraw = 1;                   /* raz po: całe */
+                ui_redraw();                   /* raz po: całe */
         }
         was_live = (uint8_t)live;
     }
@@ -1474,7 +1590,7 @@ OGS_UI void app_frame(void)
     sq_autosave(now);
     if (ui.page == V_INFO && now - ui.knob_at >= 500u) {   /* INFO: liczby na żywo */
         ui.knob_at = now;
-        ui.redraw = 1;
+        ui_redraw();
     }
     if (plat_cpu_pct() > cpu_peak)
         cpu_peak = plat_cpu_pct();
@@ -1494,19 +1610,19 @@ OGS_UI void app_frame(void)
         int b = plat_battery();
         if (b != last_bat) {
             last_bat = b;
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     if (sq_hint_until && now >= sq_hint_until) {
         sq_hint_until = 0;
-        ui.redraw = 1;
+        ui_redraw();
     }
     if (pct != last_pct || note != last_note || (ui.msg_until && now >= ui.msg_until)) {
         last_pct = pct;
         last_note = note;
         if (now >= ui.msg_until)
             ui.msg_until = 0;
-        ui.redraw = 1;
+        ui_redraw();
     }
     if (ui.quick && !ui.gest && now - ui.quick_at >= QUICK_MS && ui.qback >= 0)
         show_page(ui.qback);                 /* (v0.65) strona chwilowa z gestu LFO / ENV: wraca tam, skąd */
@@ -1544,7 +1660,7 @@ OGS_UI void app_frame(void)
         const uint32_t now_sig = (uint32_t)set.eng | (uint32_t)CUR << 8 | (uint32_t)mt_ui() << 24;
         if (now_sig != drawn_sig) {
             drawn_sig = now_sig;
-            ui.redraw = 1;
+            ui_redraw();
         }
     }
     scope_on = (ui.page == V_HOME && glob.g[G_VHOME] && !ui.mode_until)   /* (v0.92) też widmo EQ */
@@ -1563,7 +1679,7 @@ OGS_UI void app_frame(void)
         lit = 1;
     else if (lit) {                          /* podświetlenie gałki gaśnie */
         lit = 0;
-        ui.redraw = 1;
+        ui_redraw();
     }
     if (ui.redraw) {
         anim_body = ui.redraw == 2u;         /* (2.0.2) odświeżenie animacji: bez pasków i szczeliny */
@@ -1580,7 +1696,7 @@ OGS_UI void app_frame(void)
     } else if (ui.redraw_roll) {
         ui.redraw_roll = 0;
         if (ui.page == V_SEQ && sq_roll()) {
-            cv_begin(240, BODY_H, C_BLACK);
+            body_begin();
             draw_notes_page();
             cv_blit(0, 32);
         } else if (ui.page == V_SEQ && ui.sq_pg == SQ_RACK) {

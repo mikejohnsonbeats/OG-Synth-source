@@ -8,6 +8,7 @@ usb_manufacturer = "Mike Johnson Beats"
 usb_product = "OG Synth"
 ir_pass = "../tools/size_fns.py"   # (2.0) minsize na kodzie zimnym (tools/size_fns.txt; docs/funkcje/pamiec.md)
 o2 = ["ogs_moog_dsp.c", "ogs_dx7_dsp.c", "ogs_fx.c", "ogs_wt_dsp.c", "ogs_pd_dsp.c", "ogs_va_dsp.c", "ogs_bit_dsp.c", "ogs_west_dsp.c", "ogs_morph_dsp.c", "ogs_dm_dsp.c", "ogs_dual_dsp.c", "ogs_phys_dsp.c", "ogs_formant_dsp.c", "ogs_smp_dsp.c", "ogs_mat_dsp.c"]   # DSP na -O2 (reszta -Os): DX7, efekty, WAVE, PHASE, analog (VCO), BIT, WEST, MORPH, 88 / 99, DUAL, PHYS, FORMANT, SAMPLE
+o2_cflags = ["-DOGS_O2=1"]   # (2.2.0) pliki DSP: bez tablic opisów parametrów (ogs_engine.h PDTAB tylko w unity)
 words = "words.tsv"
 gen = ["../tools/gen_altfont.py {gen}"]   # (2.0) czcionki nazw: KNEWAVE, SEDGWICK (ogs_altfont.h)
 ble = false                    # Bluetooth MIDI (--no-ble builds without it)

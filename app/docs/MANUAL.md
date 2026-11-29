@@ -4,7 +4,7 @@ OG Synth by Mike Johnson Beats is a custom firmware for the M-VAVE FM-1, built f
 effects chain, a sequencer with arpeggiator and MULTI mode (4 tracks at once, with a MASTER chain over the whole mix). Every
 engine has full parameter pages, its own INIT sound, factory presets (all but SAMPLE), 256 USER slots and on-screen graphs.
 
-> This is the short version, for OG Synth 2.1. The full manual: https://ogsynth.cc/manual
+> This is the short version, for OG Synth 2.2. The full manual: https://ogsynth.cc/manual
 
 ---
 
@@ -72,9 +72,9 @@ VOICE MORE K3).
 
 **Polyphony** (2.1.2, for the FM-1 as a MIDI module): **8 voices** in FM6, WAVE, PHASE, VCO, SVF, DCO, ALPHA, LPG, 8BIT, PHYS,
 FORMANT and SAMPLE (VOICES lowers it; UNISON takes several voices per note). **MINI**: MONO plays one note, PARA up to 4 (one
-oscillator each, one filter). The drum engines (88, 99, LN, MORPH, DUAL) play each of their sounds on its own. In MULTI, T2-T4
-hold 12 notes together at most (T1 has no limit), and when the CPU is full a new note replaces the oldest held one, so very heavy
-sounds may play fewer.
+oscillator each, one filter). The drum engines (88, 99, LN, MORPH, DUAL) play each of their sounds on its own. In MULTI (2.2.0)
+each of T2-T4 keeps up to 8 held notes of its own, in every engine (T1 has no limit; up to 2.1.3 T2-T4 shared 12, fewer with
+heavy sounds), and a busy processor takes held notes away only as a last resort (chapter 10).
 
 **VA (analog)**
 - **MINI**: 4 oscillators, mixer with FEEDBACK, 24 dB ladder filter (LADDER 24), DRIVE, chorus, MONO / PARA (in PARA all four
@@ -117,7 +117,8 @@ sounds may play fewer.
     RATE (K1 on REC) = 44.1 / 22 / 11 kHz: about half a second, one or two seconds. A new recording switches SAMPLE to REC; C4
     plays it as it was.
   - The recording stays until power-off. **STORE** (after REC): TO SAMPLE = USER 1-3, SEL saves it there for good (named REC);
-    CLEAR throws it away. From arming until CLEAR, the recording borrows memory from the effects.
+    CLEAR throws it away. From arming until CLEAR, the recording borrows memory from the effects: with the longest chains the last
+    effect that no longer fits shows NO MEMORY (2.2.0).
 
 **DRUM**: white keys = the sounds of the kit
 - **88**: the early-eighties analog drum machine; its claps, toms, congas and cowbell are modelled after the original circuits.
@@ -232,14 +233,30 @@ arpeggiator's settings (chapter 7).
   **HERE** = in the slot you edit, **SLOT 2** / **SLOT 1,4** = where it already is; under the cursor **ADD** = a new copy here,
   **MOVE** = it comes here (empty slot), **SWAP** = it trades places with the effect in this slot. ALGO can pick a light effect
   that is already in the chain too (a new copy). Moving or swapping effects takes each one's settings with it. MULTI tracks play
-  the copies of their presets too, and MASTER can hold copies as well (chapter 8); each copy counts in the CPU budget. 28 effects in seven groups: drive, dynamics, filter, mod, pitch, time and space (DISTORTION,
+  the copies of their presets too, and MASTER can hold copies as well (chapter 8); each copy counts in the effects' CPU limit (below). 28 effects in seven groups: drive, dynamics, filter, mod, pitch, time and space (DISTORTION,
   SATURATION, CHORUS, REVERB, DELAY, COMPRESSOR, EQ, PHASER, FLANGER, MULTIBAND / OTT, AUTO WAH, SUB, VOWEL, COMB, STUTTER, GRAIN,
   SHIMMER, OCTAVER, FREQ SHIFT, LO-FI and more). DELAY and REVERB at MIX 100 play only the effect.
 - **Effect settings come back**: an edited effect you swap for another (ALGO, the list, EMPTY) returns with its settings when
   you pick it again in the same sound. The last 4 edited effects are kept; a preset change or switching off forgets them.
 - **Memory**: the effects share one memory. When it runs out, an effect plays in 16 bits: its name, its slot and a DELAY TIME or
   STUTTER DIV past full quality turn **pale orange** (FX MEMORY FULL: ORANGE FX = 16-BIT). **Red** = the effect doesn't play,
-  with the reason: NO MEMORY, NO CPU or SOLO ONLY (MULTI, chapter 8).
+  with the reason: NO MEMORY, CPU LIMIT or SOLO ONLY (MULTI, chapter 8).
+- **CPU limit (2.2.0)**: effects have a share of the FM-1's processor, and the rest is kept for the notes. Each effect costs what
+  it really costs at its current knobs (more HYPER VOICES, a denser GRAIN, an EQ band away from 0 dB, a heavier TYPE all cost
+  more). A change that would go over the limit doesn't happen, and the screen says so at once: an effect you add doesn't go in
+  (**CPU LIMIT / SHIMMER DOESN'T FIT**), a knob stops at the highest value that still fits (**VOICES STOPS HERE**), a heavier TYPE
+  stays as it was, ALGO skips effects that don't fit, and in SOLO an effect you move stays where it is if the new order would cost
+  more (**CAN'T MOVE HERE**). A change that makes the effects lighter, or costs the same, always works (turning a knob down isn't
+  always lighter: an EQ GAIN going below 0 dB or a HIGH CUT leaving its top switches a filter on). In SOLO the limit depends on
+  the engine (a heavy engine like WAVE leaves less for effects than PHYS or 8BIT). While you play nothing switches off: an effect that plays keeps playing, and there is
+  no NO CPU any more. A preset, scene or older project that needs more than the limit plays its slots in order (SOLO: slot 1
+  onwards; MULTI: MASTER, then T1 to T4; a scene counts as a whole, once all its sounds are in) until the power runs out; the rest
+  shows **CPU LIMIT** in red from the start and doesn't play (**RED FX DON'T PLAY**). Nothing in the preset changes, and they play
+  as soon as there's room after your next effect change. An effect you add or change gets its share before the red ones try again,
+  and an effect you move takes its state along (playing stays playing, red stays red).
+- **Lighter effects (2.2.0)**: REVERB, DELAY, EQ, FILTER, SATURATION, LO-FI, GRAIN, FREQ SHIFT, TONE SHIFT, COMB and SHIMMER do the
+  same work in fewer steps, and so do SIDECHAIN, COMPRESSOR, MULTIBAND and HYPER when they have little to do; the sound is the same,
+  sample for sample (DISTORTION, CHORUS and STUTTER work as before).
 - SATURATION TYPE **OG** = the output stage used up to 1.7.0, as an effect: DRIVE 0.0DB + TONE OFF + MIX 100 + LEVEL 0 sounds
   exactly like it (put it last in the chain; switching TYPE to OG sets an untouched DRIVE / TONE to these values). LO-FI MORE: SATURATE, TONE, LEVEL (a new LO-FI starts as loud as the dry sound).
   EQ: 4 bands, GAIN -24..+24 dB, LOW CUT / HIGH CUT across 20 Hz - 20 kHz (an EQ from older presets switches to these ranges the
@@ -261,19 +278,39 @@ arpeggiator's settings (chapter 7).
 
 ## 7. Sequencer, arpeggiator, RACK
 
-- **SEQ**: NOTES (piano roll), PATTERN, FEEL; 16 patterns, any length from 1 to 256 steps (odd meters too): PATTERN K2 = STEPS, SEL + K2 = by bar, SEL + ALGO = STEPS; SWING, GLIDE, RATCHET, probability.
+- **SEQ**: NOTES (piano roll), PATTERN, FEEL; 16 patterns, any length from 1 to 256 steps (odd meters too): PATTERN K2 = STEPS, SEL + K2 = by bar, SEL + ALGO = STEPS; SWING, GLIDE, RATCHET, CHANCE (below).
+- **CHANCE** (RACK K2 on a drum step, the CHANCE row of the note card in NOTES, also on a range): 0-100 % in steps of 5 rolls the
+  dice on every pass, as before. Past 100 % (2.2.0) come **A:B** values, 1:2, 2:2, 1:3, 2:3, 3:3, 1:4 ... 8:8: the note plays on
+  pass A and then on every B-th pass (1:2 = passes 1, 3, 5 ...; 2:4 = passes 2, 6, 10 ...), without randomness. Passes of the pattern
+  (or of its LOOP) count from PLAY, like COND on drum steps (SEL held + K2 in RACK); turning left from 1:2 goes back to 100 %. An
+  older OG Synth plays A:B notes on every pass.
 - **NOTES**: K1 = which note of the step (left = up), also long notes still sounding from earlier steps (the step still counts as
-  empty: K2 adds a note, keys enter notes). SEL + SELECT = range (notes that start in it); **K2 on a range** moves that slice of time
-  up / down with its glides, and a note that goes on past the range gets a glide back to its old pitch at the range end. Note card
-  (SEL): DUPLICATE knob = **HERE** (an identical copy in the same place; K1 switches between the copies) / NEXT STEP. Shortening a note
-  that cuts its glides says GLIDES CUT (SEL + K4 = undo). Notes of the same pitch that overlap play side by side when one of them has
-  glides (without glides the later one cuts the earlier, as before; MINI always cuts).
-- **MOVE** (note card, first row; the card opens on it): SEL = MOVE mode (header MOVE C4 / MOVE RANGE): SELECT moves the note or the
-  range by GRID, SEL + SELECT by one tick, glides go with their notes. A range moves the notes it had when you entered (it does not
-  pick up notes it passes); no wrap at the pattern ends (PATTERN START / PATTERN END). HOME = back to the notes, SEL = the card again.
-- **GRID** = ALGO in NOTES and AUTO: 1/1, 1/2, 1/4 ... 1/32 (right = finer). Moving the cursor to a step highlights the note nearest
-  in pitch to the one you had (equal distance: the lower one). During PLAY the view follows the playhead only 2 s after you last moved
-  the cursor or turned a knob (in glide edit and MOVE it stays) and keeps the note nearest in pitch.
+  empty: K2 adds a note, keys enter notes), **K2 = pitch**, **K3 = move** the note, **SEL + K3 = length**, K4 = velocity (2.2.0;
+  up to 2.1.3 K3 was the length and MOVE sat in the note card). SEL + K4 = undo (left) / redo (right). SEL + SELECT = range (notes
+  that start in it); **K2 on a range** moves that slice of time up / down with its glides, and a note that goes on past the range
+  gets a glide back to its old pitch at the range end. Note card (SEL; it opens on its first row): DUPLICATE knob = **HERE**
+  (an identical copy in the same place; K1 switches between the copies) / NEXT STEP. **SEL, SEL** does the card's first row: glide
+  edit on a note, FLAM ON / OFF on a drum hit, LOOP on a range. Shortening a note that cuts its glides says GLIDES CUT (SEL + K4 =
+  undo). Notes of the same pitch that overlap play side by side when one of them has glides (without glides the later one cuts the
+  earlier, as before; MINI always cuts).
+- **K3 = MOVE** (2.2.0): the highlighted note moves by GRID (a note off the grid keeps its offset), with GRID NONE by one tick
+  (faster when you turn fast); its glides go with it and the cursor follows. No wrap at the pattern ends (PATTERN START / PATTERN
+  END); a glide that would land past the end is removed (GLIDES CUT, SEL + K4 = undo). On a range K3 moves the notes the range had
+  at the first turn (it doesn't pick up notes it passes) and the range goes with them, until the selection (SELECT, SEL + SELECT)
+  or the track changes; pushed against a pattern end it is shown shorter but keeps its width. The K3 chip shows MOVE and how many
+  ticks the note sits off the grid (MOVE 0 = on the grid). One turn of K3 (pauses under 1.5 s) is one undo step; an undo or redo of it keeps the range with
+  its notes. K3 turned while PLAY runs keeps the view at the note until you move the cursor, turn another knob, change page or stop.
+- **SEL + K3 = LENGTH** (2.2.0): by GRID (to the next multiple, then by a step), with GRID NONE by one tick; while SEL is held the K3
+  chip shows LEN with the note's length. On a range it changes the length of every note in it by the same rule, their starts stay
+  (with STRETCH, below, it stretches the range instead).
+- **GRID** = ALGO in NOTES and AUTO: 1/1, 1/2, 1/4 ... 1/32, **1/64, NONE** (2.2.0; right = finer). With NONE, K3 and SEL + K3 go
+  by one tick, while the cursor, new notes and QUANTIZE work as at 1/32 (in NOTES the cursor turns the theme color). A GRID change
+  keeps the highlighted note and the range; on a coarser GRID a range is shown at least one cell wide, but K3, the knobs and the card
+  still change only the notes you selected (LOOP, DUPLICATE, STRETCH and K2 use the range as shown). For an exact edit set GRID to
+  NONE and fine-tune with K3 / SEL + K3. An older OG Synth shows a pattern saved at 1/64 or NONE at 1/16 and plays it the same.
+  Moving the cursor to a step highlights the note nearest in pitch to the one you had (equal distance: the lower one). During PLAY
+  the view follows the playhead only 2 s after you last moved the cursor or turned a knob (in glide edit, AUTO MOVE and after K3 it
+  stays) and keeps the note nearest in pitch.
 - A note that runs past the pattern end stops there (what you see is what you hear; up to 1.7.1 it rang on into the next pass); a
   drum hit without its own length rings out.
 - **Glide edit** (note card > GLIDE, SEL; on drums this row is FLAM ON / OFF): the note bends to other pitches. SELECT = step along the
@@ -288,19 +325,38 @@ arpeggiator's settings (chapter 7).
   a new point that jumps to the value; left = higher, like NOTES), **K3 = TIME** (how long the move to this value takes, by GRID;
   SEL + K3 = FINE TIME by step; TIME 0 = jump), **K4 = Q** (curve of the move), SEL + K1 / K2 = zoom, SEL + K4 = undo / redo.
   SEL = AUTO card: **PARAMETER** (which parameter the lane moves), **MOVE** (SELECT moves the point by GRID, SEL + SELECT by step,
-  HOME back), **DELETE**, **CLEAR LANE** (points go, the parameter stays). Up to 24 points per lane. Lanes from 1.7.1 play exactly as
+  HOME back), **DELETE** (the point; on a range its points; a range marked in NOTES: the points of the steps you marked),
+  **CLEAR LANE** (points go, the parameter stays). Up to 24 points per lane. Lanes from 1.7.1 play exactly as
   before (STEP = jumps, CURVE = moves to the next point). The pattern's notes show in a pale tint of the display color.
 - **LOOP**: mark a range (SEL + SELECT), SEL = range card, row **LOOP**, SEL = loop ON (again on the same range = OFF). The loop is
+  the range you see, also after a GRID change (a range marked at 1/16 and shown at 1/8 loops its own steps); a range that K3 nudged by
+  ticks (GRID NONE, 1/64) loops on the nearest lines of the GRID you marked it with (marked at 1/16: whole steps; marked at NONE:
+  1/32), as many steps long, and always with all of its notes starting in it (a note nudged before the start: from the line before
+  it; the last note can be cut short at the loop end, the same as the old MOVE mode did). The loop is
   saved with the pattern and plays on all MULTI tracks; it shows in NOTES, RACK, AUTO and PATTERN. **PATTERN > TOOLS > LOOP** = ON / OFF.
   PLAY starts where you start it; at the loop end it jumps back to the loop start (started after the loop: to the pattern end, then
-  the loop). Notes stop at the loop end, like at the pattern end.
+  the loop). Notes stop at the loop end, like at the pattern end. The loop is the range as you see it, also after a GRID change; a
+  range that K3 nudged by ticks loops on the nearest lines of the GRID you marked it at, with every note that starts in it (the last
+  one can be cut short at the loop end).
 - **PLAY from the cursor, a pattern change and the loop start** play the notes that are already held at that point for the rest of
   their length (a glide note at the pitch drawn there; MIDI OUT gets them too). Drum hits start only on their own step.
 - **Zoom**: SEL + K2 up to **8 and 16 bars**, SEL + K1 up to **36 and 45 rows**.
-- **STRETCH** (SEQ > OPTIONS, SEL = **SEL + K3: FINE LENGTH / STRETCH**, shown in the title): with STRETCH, SEL + K3 on a range
+- **STRETCH** (SEQ > OPTIONS, SEL = **SEL + K3: LENGTH / STRETCH**, shown in the title): with STRETCH, SEL + K3 on a range
   stretches it like Alt in FL Studio: right = **twice as long**, left = **half as long**, around the range start (positions and
-  lengths, glides with their notes; parts of notes past the range end are cut first). One undo step per turn. Default = FINE LENGTH.
+  lengths, glides with their notes; parts of notes past the range end are cut first). One undo step per turn. Default = LENGTH
+  (above; up to 2.1.3 FINE LENGTH).
 - ARP + REC records only the arpeggio's notes (before 1.8.0 the pattern's own notes were copied in again on every pass).
+- **UNDO while recording** (2.2.0; SEL + K4): while REC runs, what you've played since your last action is one undo step, and every
+  action is a step of its own (a knob, the note card, SEL + key, TOOLS, an undo, in MULTI a track change, in SOLO an engine change;
+  the cursor, the card opening, a selection or a page are not actions). UNDO takes back the last step and REC and PLAY go on: first
+  what you just played, then your last action, and so on back to before the recording; REDO brings it back until you play something
+  new (then NOTHING TO REDO). An action while recording moves nothing: notes stay where you played them, nothing snaps to the grid
+  until the recording ends (REC OFF, STOP, a pattern change; then QUANTIZE from the RECORD page puts this recording on the grid, also
+  in the undo history), the loop plays on, a held key records until you let go, and the same knob within 1.5 s is one step. With
+  ARP LATCH every UNDO takes the newest arpeggio notes: turn REC off to undo something older. Very long playing without an action
+  (over about 220 notes) doesn't fit in the history: UNDO says NOTHING TO UNDO and the recording stays. A DAW's MIDI STOP is a pause
+  (REC stays, UNDO and REDO work); REC OFF then ends the recording like STOP. K2 on an empty step and PATTERN K2 (STEPS) are undo
+  steps of their own, and SEL + ALGO clicks within 1.5 s are one.
 - **SONG** (SEQ settings, the page right after PATTERN) chains patterns into a whole song: 16 positions, each with a **pattern** (K1, P01-P16;
   left of P01 = END, the end of the song) and how many times it plays (**K2**, x1-x16). In MULTI a position can also load the
   sounds of a **scene** (**K3**: - = keep the sounds, S1-S8; the pattern stays the position's). SELECT = position (left of the
@@ -314,7 +370,7 @@ arpeggiator's settings (chapter 7).
 - **SWITCH** (SONG page **K4**): **NOW** (default, as before) or **AT END**: a pattern chosen on PATTERN K1 while playing
   waits for the end of the pass (header NEXT P03); choosing the playing pattern again cancels it. Stopped: it changes at once.
 - Drums: **RACK**, like the Channel Rack in FL Studio (white keys = steps). A step with a note glows on its key; during PLAY the current step lights up too (brightest on a note) and the page follows PLAY.
-- Drums in NOTES: a note shows how long the sound really rings. Shorten it with K3 and that hit is cut short (using the sound's FADE); each note has its own length. Lengthen it back and it follows the sound again. Keys and MIDI always play the whole sound.
+- Drums in NOTES: a note shows how long the sound really rings. Shorten it with SEL + K3 and that hit is cut short (using the sound's FADE; shorter than a step: a finer GRID or NONE); each note has its own length. Lengthen it back and it follows the sound again. K3 moves the hit. Keys and MIDI always play the whole sound.
 - **ARP** (ARP = on / off; held = settings, in MULTI 0.7 s): five pages, ARP, MORE, CHORD, KEY and STEPS. 19 modes (UP, DOWN,
   UP-DOWN, AS PLAYED, RANDOM, CHORD, TURING, UP+8, CONVERGE, DIVERGE, PINKY, THUMB, WALK, DOWN-UP, UP&DOWN, DOWN&UP, CON-DIV,
   PINKY U-D, THUMB U-D); STEPS = REPEATS (each step 1-8 times), OFFSET, RETRIG; LATCH (SEL on MORE); CHORD = a chord on every key
@@ -342,14 +398,23 @@ arpeggiator's settings (chapter 7).
   two tracks at most, each with its own sound, effects and preset (the second one starts from INIT); WAVE and MINI play on one
   track only. WAVE doesn't play next to FM6 or MINI. An engine that can't play next to the others appears in red with the reason,
   and the track keeps its current engine. MIDI: channels 1-4 = T1-T4.
-- **Notes**: drum hits are never cut. T2-T4 share up to 12 held notes, fewer with heavy engines (with nothing else playing: FM6 11,
-  two FM6 9, PHASE 7); MINI, a drum engine on T2-T4 and every playing track effect take a fixed share. Past the limit the oldest
-  note is released, on layered tracks first. The notes of a chord that start together all play, on the selected track as on the
-  others (2.1.2; up to 2.1.1, when the processor was busy, the selected track could keep just one note of the chord).
+- **Lighter (2.2.0)**: every engine and the busiest effects (chapter 6) do the same work in fewer steps, so the same sounds take
+  noticeably less of the processor (up to about half, in SOLO too), and the track mix is lighter. The shared REVERB and DELAY are
+  worked out in the background, in small pieces, so a track that needs the second core waits a moment at most instead of the whole
+  job. Nothing to set: the sound is the same, sample for sample. The second core now also starts after a quick power-off / on when
+  it was running before (chapter 9).
+- **Notes** (2.2.0): drum hits are never cut, and each of T2-T4 keeps up to **8 held notes** of its own, in every engine and
+  whatever plays next to it (up to 2.1.3 the three shared 12, fewer with heavy engines). A ninth note on a track lets go of that
+  track's oldest note; the other tracks keep theirs. The notes of a chord that start together all play, on the selected track as on
+  the others (2.1.2). When the processor gets busy, a cheaper way of working that you can't hear steps in first; only when the sound
+  would break up do the tails of notes you've let go fade out and extra UNISON voices give way; held notes give way only as a last
+  resort (chapter 10). A layered track never takes
+  notes from the selected one: each keeps its own 8.
 - **HOME is the main screen, it works like the FX page**: SELECT = track (like a slot), **SEL + ALGO = the track's engine** (only
   engines that can play; ALGO alone = ALGO KNOB as in SOLO, on an empty track the engine), **K1 VOL, K2 PAN, K3 REVERB send,
   K4 DELAY send, SEL = MUTE**. The sends stay when you change the track's preset or engine (GLO > AUDIO > FX SEND: KEEP; PRESET
-  takes them from each preset). A muted track shows a red **MUTE** in the track bar at the top and in VOL; the selected muted track
+  takes them from each preset). A new track starts with both sends at 0 (2.2.0), so turn K3 / K4 up to hear the shared REVERB
+  and DELAY. A muted track shows a red **MUTE** in the track bar at the top and in VOL; the selected muted track
   gets a colored frame instead of the full color (like an effect that is off on the FX page).
 - **SEL held + K1-K4 = VOL of T1, T2, T3, T4** (a mixer for all four tracks at once, for playing live and recording): while SEL
   is held, the four knob boxes show T1-T4 with their levels (red MUTE on a muted track). It works on the PERFORM screen too. After
@@ -375,12 +440,24 @@ arpeggiator's settings (chapter 7).
 - **Effects per track**: every effect except REVERB and DELAY plays on a track, with its own sound. OCTAVER, SUB, COMB and AUTO WAH
   follow the notes of their own track (SUB stays silent on T1 and drum tracks). A few are lighter on a track (GRAIN grains up to
   about 90 ms, STUTTER's long DIVs turn pale orange sooner, COMB down to A#0, SHIMMER's octave a touch quieter, no OCTAVER VOICE).
-  Track effects share one processor budget and the memory that's left: one that doesn't fit shows **NO CPU** or **NO MEMORY**, and
-  a muted track frees its share. If the processor still runs out in a dense moment, track effects give way one by one, faded, and
-  come back when it's calm; MASTER keeps playing.
-- **REVERB and DELAY**: one of each for the whole mix, fed by the sends (K3 / K4 on HOME). A preset's own REVERB or DELAY only sets
-  where its send starts (in its chain it says SOLO ONLY). When track effects need memory, a playing DELAY fades out and comes back
-  with a shorter line.
+  Track effects, MASTER, the shared REVERB / DELAY and PERFORM share one CPU limit (2.2.0; chapter 6) and the memory that's left:
+  an effect that doesn't fit shows **CPU LIMIT** or **NO MEMORY**. The shared REVERB and DELAY count at their own knobs, so the
+  send knobs K3 / K4 never run into the CPU limit (turning a shared effect's MIX up from 0 can: at MIX 0 it costs nothing); PERFORM
+  has a fixed share, so its keys never do (GLO > AUDIO > PERFORM OFF gives that share to the effects); a muted track gives its share and its effects' memory
+  back (2.2.0), and unmuting counts as adding them: what no longer fits shows CPU LIMIT or NO MEMORY in red, like an effect you add.
+  The shared REVERB and DELAY too: when only muted tracks send to one of them, it rings out, stops and frees its memory and the
+  processor; its share of the limit stays, so unmuting always fits (its memory comes back like an effect you add: if something took
+  it meanwhile, the send on HOME turns red and S1 / S2 shows NO MEMORY). Effects never give way while they play (up to 2.1.3 they could turn NO CPU when the sound broke up).
+- **REVERB and DELAY**: one of each for the whole mix, fed by the sends (K3 / K4 on HOME); K4 on their slot = **MIX**, 100 by default
+  (2.2.0; up to 2.1.3 it started at 0, and your saved projects sound as before). A preset's own REVERB or DELAY plays only in SOLO
+  (in its chain it says SOLO ONLY); with FX SEND = PRESET its MIX sets where the track's send starts (a preset without one sends all
+  of it). The engines come first in the memory (FM6, WAVE and PHYS take the most); from 2.2.0 the shared REVERB and DELAY get
+  their memory before PERFORM's history and before newly added track effects (a track effect that no longer fits shows **NO
+  MEMORY**; when the track effects need more, a playing DELAY fades out and comes back with a shorter line, never with none). Only
+  WAVE and PHYS on two tracks at once leave too little for both: REVERB plays, the DELAY send on HOME (K4) turns **red** and its
+  slot on the FX page (S2) shows **NO MEMORY**; it comes back once a lighter engine goes on one of those tracks. With the sends
+  using that much memory, PERFORM's effects that need memory show NO MEMORY. From 2.2.0 effects added live no longer shrink the
+  DELAY bit by bit until its echo is gone: once it's quiet, it gets a new line from the memory that's free.
 - **MASTER**: up to four effects over the whole mix (M1-M4, any effect but REVERB and DELAY, any order), before the output limiter;
   they get processor and memory before the tracks' effects. From 2.1.0 the light effects marked **+** can sit in MASTER more than
   once (ADD in the list, as in a chain), each copy with its own knobs and MORE pages; WET, SYNC and NO DRUMS belong to the slot. On the MASTER position K1-K4 set each one's **WET**; SEL opens the slots
@@ -388,7 +465,8 @@ arpeggiator's settings (chapter 7).
   K3 PERFORM = AFTER (MASTER works on their sound too) or BEFORE MASTER; K4 LIMIT = the output limiter's threshold (= GLO > AUDIO >
   LIMIT). FX once more: **MASTER DRUMS**: K1-K4 set each slot to ALL or **NO DRUMS** (that slot works on the mix without the drum
   tracks, and the drums join right after it; NO DRUMS slots always play first). So a SIDECHAIN can duck everything but the drums
-  while a COMPRESSOR after it still glues the whole mix. Scenes keep MASTER. The master compressor from GLO > AUDIO (before 2.0)
+  while a COMPRESSOR after it still glues the whole mix. Scenes keep MASTER (2.2.0: a MASTER effect with its RATE turned past 127
+  no longer empties MASTER after a power-off or when a scene loads, chapter 10). The master compressor from GLO > AUDIO (before 2.0)
   is now an effect in MASTER, in the first slot, with the same settings.
 
 ## 9. GLO settings
@@ -403,8 +481,17 @@ F#5 does nothing on FM6, gestures without the matrix: LFO with an operator's LEV
 as on a DX7) and LAB doesn't roll them, but their settings stay in the sound and come back with MODERN. One switch for all of FM6,
 MULTI tracks too. The Manager's preset editor has the same switch for its own emulator (it doesn't change the FM-1's setting).
 
-**AUDIO**: SPEAKER EQ, 2ND CORE, MULTI MASTER (OFF, or LIMIT: one more limiter on the MULTI mix), FX SEND (KEEP / PRESET, chapter 8)
-and **LIMIT** (-12..0 dB, -2 dB by default): the output stays clean, a limiter keeps the loudest moments under this threshold.
+**AUDIO**: SPEAKER EQ, 2ND CORE, MULTI MASTER (OFF, or LIMIT: one more limiter on the MULTI mix), FX SEND (KEEP / PRESET, chapter 8),
+**PERFORM** (ON by default; 2.2.0: OFF switches PERFORM off completely — FX + a key does nothing and says PERFORM OFF — and MULTI's
+effects get the processor share and the memory PERFORM keeps for itself, so more track effects fit; chapter 6) and **LIMIT** (-12..0 dB, -2 dB by default): the output stays clean, a limiter keeps the loudest moments under this threshold.
+**2ND CORE** (ON by default) lets the FM-1's second core take part of the work (voices of the heavier engines, MULTI's shared REVERB
+and DELAY). It starts at power-on, so switched on in GLO it starts at the next one; from 2.2.0 also after a quick power-off / on
+when it was running before.
+GLO > SYSTEM > INFO shows ON, OFF or why it isn't running (AFTER RESTART: switched on, starts at the next power-on).
+
+**SYSTEM**: INFO (version, CPU with its peak, 2ND CORE, AUDIO DROPOUTS, USER presets, DX7 / CZ banks, battery), FACTORY RESET
+(SETTINGS, PRESETS or EVERYTHING; from 2.2.0 SETTINGS and EVERYTHING also put MULTI's shared REVERB and DELAY at MIX 100 with the
+track sends at 0, as on a new FM-1), BACKUP, CALIBRATION, HINTS, UPDATE MODE.
 
 **DISPLAY**: visuals, lights, color (ORANGE / GREEN / PURPLE / CYAN / RED / MONO / TEAL / **PINK**: neon pink in SOLO, fuchsia across
 MULTI), **ENGINE FONT** and **PRESET FONT** (KNEWAVE for engines and SEDGWICK for presets by default, or BARLOW, the look before
@@ -424,7 +511,7 @@ CHANNEL, OTHER TRACKS, KNOB PICKUP (JUMP / CATCH), **DRUM SELECT**, **UNASSIGNED
   that note moves. MPE lower zone: channel 1 works as before for all notes (pitch bend x the preset's BEND RANGE, mod wheel, sustain,
   pressure), channels 2-16 carry the notes, each with its own pitch bend of +-48 semitones (the MPE standard; set your controller to 48).
   Works in every synth engine (a chord from CHORD bends as one note; with GLIDE on, the bend glides too; the arpeggiator plays its own
-  notes, without per-note bend). In SOLO; in MULTI it works like ALL. Per-note pressure and slide (CC 74) are not in 2.1.0: pressure
+  notes, without per-note bend). In SOLO; in MULTI it works like ALL. Per-note pressure and slide (CC 74) are not in yet: pressure
   works for all notes as before.
 - **PROG CHANGE** (OFF by default): ON = Program Change n loads the n-th preset of the engine (0 = INIT). From 2.1.0 a **Bank Select**
   (CC 0) in front of it picks the engine too, in the order of the ENGINE window: 0 MINI, 1 SVF, 2 VCO, 3 DCO, 4 ALPHA, 5 LPG, 6 FM6,
@@ -450,12 +537,23 @@ CHANNEL, OTHER TRACKS, KNOB PICKUP (JUMP / CATCH), **DRUM SELECT**, **UNASSIGNED
 - **The installer doesn't see the FM-1**: unplug and replug the FM-1, reload the page; the page retries by itself when the
   mode changes.
 - **The FM-1 stayed in update mode** ("Felucca Update"): running *Install* again finishes the write.
-- **The sound breaks up**: too many notes with a heavy effects chain. When the processor is full (2.1.0), WAVE and PHASE first thin
-  out their UNISON (it comes back when there's room), then the oldest voice fades out within a few milliseconds; in MULTI, notes
-  held on the other tracks stay as long as WAVE or PHASE can still give way, and track effects give way one by one until it's calm.
-  If it still breaks up, use fewer effects or a lighter engine.
-- **An effect is red**: it doesn't play, the reason is in the corner (NO MEMORY, NO CPU, SOLO ONLY). **Pale orange**: it plays
+- **The sound breaks up**: too many notes for the processor. From 2.2.0, in SOLO and MULTI, a busy processor first gives up what
+  you can't hear: a cheaper way of working (in LO-FI, or a darker VCO / DCO / ALPHA filter) steps in (it steps back after about
+  half a second of calm). When that isn't enough and a block runs too long, the tails of notes you've let go fade out and WAVE and
+  PHASE thin out their UNISON (as in 2.1.3; it comes back when there's room). A new WAVE note never waits more than one audio block. Held notes give way only when that isn't enough: in MULTI
+  every track keeps up to 8 of them until the sound breaks up several blocks in a row; in SOLO the oldest one fades out within a
+  few milliseconds when nothing else is left (PHASE, MINI and the drum engines never drop a note). Effects don't switch off while
+  they play: what they may cost is checked when you add or turn them (CPU LIMIT, chapter 6). GLO > SYSTEM > INFO counts the AUDIO
+  DROPOUTS and shows whether the 2ND CORE runs. If it still breaks up, play fewer notes or use a lighter engine.
+- **An effect is red**: it doesn't play, the reason is in the corner (NO MEMORY, CPU LIMIT, SOLO ONLY). **Pale orange**: it plays
   in 16 bits because the effect memory is full.
+- **A send is up, but there's no reverb or delay in MULTI**: look at the shared effect's slot on the FX page (S1 / S2). **NO
+  MEMORY** = the engines and track effects have taken its memory (FM6, WAVE and PHYS take the most); a lighter engine on a track
+  makes room (chapter 8). A MIX at 0 silences it too.
+- **MASTER was empty after a power-off** (up to 2.1.3, with a MASTER effect whose LFO RATE was turned past 127; DRUM SELECT went
+  back to KEYS too): fixed in 2.2.0. To get it back, load a scene saved with that MASTER (and not saved again since), or restore a
+  backup from before (OG SYNTH MANAGER > BACKUP). Updating alone brings it back only if the FM-1 hasn't saved its settings since
+  it was lost (up to 2.1.3 it did that by itself about 10 seconds after a power-on in MULTI).
 
 ---
 

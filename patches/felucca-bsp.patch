@@ -158,11 +158,75 @@ index c43e7a8..70b94bb 100644
  /* main-loop critical section against fm1_input_tick (main loop only: it
   * re-enables interrupts unconditionally) */
  static inline uint32_t fm1__lock(void)
+diff --git a/chip/crt0.S b/chip/crt0.S
+index aca0d08..757779b 100644
+--- a/chip/crt0.S
++++ b/chip/crt0.S
+@@ -13,7 +13,7 @@ _start:
+ 1:	r1 = icfg
+ 	r2 = psr
+ 	cli
+-	r3 = 0x1C07F00		/* STATUS (debug area) */
++	r3 = 0x1C08F00		/* STATUS (debug area; (OGS 2.2.0) the end of the 36 KB RAMTEXT, was 0x1C07F00: past the RAM code) */
+ 	[r3 + 0x20] = r1	/* icfg as handed over */
+ 	[r3 + 0x24] = r2	/* psr */
+ 	[r3 + 0x28] = r0	/* boot-parameter pointer */
+diff --git a/chip/fm1_cpu1.h b/chip/fm1_cpu1.h
+index 245bfb4..af2bd9d 100644
+--- a/chip/fm1_cpu1.h
++++ b/chip/fm1_cpu1.h
+@@ -180,7 +180,7 @@ static void __attribute__((noreturn)) fm1_cpu1_failure(uint32_t why, uint32_t pc
+ 
+ /* CPU0: a failure. Without the fallback, a restart; with it, held for good (until power-off) and CPU0 works alone
+  * (a job it may have been running is dropped) */
+-static void fm1_cpu1_retire(uint32_t why)
++static FM1_CPU1_COLD void fm1_cpu1_retire(uint32_t why)
+ {
+     if (!FM1_CPU1_FALLBACK)
+         fm1_cpu1_failure(why, why == FM1_CPU1_FAULT ? fm1_cpu1_fault.pc : fm1_cpu1_mb.misread,
+@@ -342,7 +342,7 @@ static int fm1_cpu1_fault_c(const uint32_t *f)
+     if (!cpu && fm1_cpu1_fault.count >= 16u)
+         goto own;                               /* a hold that did not take */
+     if (!cpu)
+-        fm1_cpu1_stop();
++        fm1_cpu1_stop_now();                    /* (OGS 2.2.0) inlined here: the fault handler */
+     fm1_cpu1_fault.cpu = cpu;
+     fm1_cpu1_fault.dbg = dbg;
+     fm1_cpu1_fault.emu = cpu ? FM1_C1_EMU_MSG : FM1_EMU_MSG;     /* the faulting core's EMU_MSG */
+diff --git a/chip/fm1_cpu1_stop.h b/chip/fm1_cpu1_stop.h
+index 9bd5570..7eebda7 100644
+--- a/chip/fm1_cpu1_stop.h
++++ b/chip/fm1_cpu1_stop.h
+@@ -12,7 +12,7 @@
+ #include <stdint.h>
+ #include "fm1_cc.h"
+ 
+-FM1_INLINE void fm1_cpu1_stop(void)
++FM1_INLINE void fm1_cpu1_stop_now(void)
+ {
+     uint32_t locked = !(*(volatile uint32_t *)0x1EEE240u & 1u), en, bus = 0x003F0030u;
+     volatile uint32_t n;
+@@ -34,3 +34,15 @@ FM1_INLINE void fm1_cpu1_stop(void)
+         *(volatile uint32_t *)0x1EEE240u = 0xE7u;
+     __asm__ volatile("csync" ::: "memory");
+ }
++/* (OGS 2.2.0) a firmware's own build (device/unity.c FM1_CPU1_STOP_CALL): one copy, called (~90 B less flash a place: the
++ * reboot, the update and UBOOT entries, the second core's start, stop and retirement); the start (main_fm1.c fm1_cstart) and
++ * the fault handler (fm1_cpu1.h fm1_cpu1_fault_c) keep theirs inlined (fm1_cpu1_stop_now). Without it (the update loader):
++ * inlined everywhere, as before */
++#ifdef FM1_CPU1_STOP_CALL
++static __attribute__((noinline)) void fm1_cpu1_stop(void) { fm1_cpu1_stop_now(); }
++#define FM1_CPU1_COLD __attribute__((noinline))   /* fm1_cpu1.h fm1_cpu1_retire: shorter with the call, but kept out of the
++                                                   * audio interrupt's plat_cpu2_run / _wait, as before */
++#else
++FM1_INLINE void fm1_cpu1_stop(void) { fm1_cpu1_stop_now(); }
++#define FM1_CPU1_COLD
++#endif
 diff --git a/chip/fm1_flash.h b/chip/fm1_flash.h
-index c185578..c1f2dc5 100644
+index c185578..02cc9ea 100644
 --- a/chip/fm1_flash.h
 +++ b/chip/fm1_flash.h
-@@ -144,10 +144,17 @@ RAMINL void fl_inval(uint32_t off, uint32_t len)
+@@ -144,26 +144,65 @@ RAMINL void fl_inval(uint32_t off, uint32_t len)
          fl_cache_idle();
      }
  }
@@ -180,10 +244,97 @@ index c185578..c1f2dc5 100644
          dt = (T4_CNT - t0) / 24u;
          if (!(fl_rdsr(0x05) & 1u)) { *took_us = dt; return 0; }
          if (dt > max_us) { *took_us = dt; return -4; }
-@@ -210,6 +217,51 @@ static RAMFN int fl_erase4k_ram(uint32_t off, uint32_t *took_us)
-     return rc;
+     }
  }
  
++/* (OGS 2.2.0) FL_RAM_CALLS (a firmware's own build, device/unity.c): the erase, program and JEDEC entry points call one RAM copy of
++ * each helper below (RAM code calling RAM code: the flash stays untouched; tools/build.py checks every call in .ram_text lands
++ * in .ram_text) instead of inlining them ~40 times (~4 KB of RAM code). The same steps in the same order, a call's few cycles
++ * more between them (the part's timings are minimums; it is busy for milliseconds meanwhile). fl_read_ram, the reads the store
++ * makes with the interrupts off, keeps its helpers inlined (as fast as before). Without it (the update loader): as before */
++#ifdef FL_RAM_CALLS
++#define RAMSUB static __attribute__((section(".ram_text"), noinline))
++RAMSUB void fl_cs_c(int high) { fl_cs(high); }
++RAMSUB void fl_tx_c(uint8_t b) { fl_tx(b); }
++RAMSUB uint8_t fl_rx_c(void) { return fl_rx(); }
++RAMSUB void fl_addr_c(uint32_t a) { fl_tx_c((uint8_t)(a >> 16)); fl_tx_c((uint8_t)(a >> 8)); fl_tx_c((uint8_t)a); }
++RAMSUB uint8_t fl_rdsr_c(uint8_t cmd) { uint8_t v; fl_cs_c(0); fl_tx_c(cmd); v = fl_rx_c(); fl_cs_c(1); return v; }
++RAMSUB void fl_wren_c(void) { fl_cs_c(0); fl_tx_c(0x06); fl_cs_c(1); }
++RAMSUB void fl_busy_c(void) { fl_busy(); }
++RAMSUB int fl_enter_c(fl_saved_t *s) { return fl_enter(s); }
++RAMSUB void fl_exit_c(const fl_saved_t *s) { fl_exit(s); }
++RAMSUB void fl_inval_c(uint32_t off, uint32_t len) { fl_inval(off, len); }
++RAMSUB int fl_wait_ready_c(uint32_t max_us, uint32_t *took_us)
++{
++    uint32_t t0 = T4_CNT, dt;
++    for (;;) {
++        fl_busy_c();
++        dt = (T4_CNT - t0) / 24u;
++        if (!(fl_rdsr_c(0x05) & 1u)) { *took_us = dt; return 0; }
++        if (dt > max_us) { *took_us = dt; return -4; }
++    }
++}
++#define FLC(fn) fn##_c
++#else
++#define FLC(fn) fn
++#endif
++
+ /* ---- entry points: IRQs OFF, args/buffers in RAM ---- */
+ 
+ static RAMFN uint32_t fl_jedec_ram(void)                 /* expect 0x856014 */
+ {
+     fl_saved_t s; uint32_t id;
+-    if (fl_enter(&s)) return 0;
+-    fl_cs(0); fl_tx(0x9F);
+-    id = (uint32_t)fl_rx() << 16; id |= (uint32_t)fl_rx() << 8; id |= fl_rx();
+-    fl_cs(1);
+-    fl_exit(&s);
++    if (FLC(fl_enter)(&s)) return 0;
++    FLC(fl_cs)(0); FLC(fl_tx)(0x9F);
++    id = (uint32_t)FLC(fl_rx)() << 16; id |= (uint32_t)FLC(fl_rx)() << 8; id |= FLC(fl_rx)();
++    FLC(fl_cs)(1);
++    FLC(fl_exit)(&s);
+     return id;
+ }
+ 
+@@ -184,6 +223,7 @@ static RAMFN int fl_uid_ram(uint8_t *dst)
+ }
+ #endif
+ 
++#ifndef FL_NO_STATUS                                     /* (OGS 2.2.0) a firmware that never calls it leaves it out (RAM code) */
+ static RAMFN uint32_t fl_status_ram(void)                /* SR1 | SR2 << 8 */
+ {
+     fl_saved_t s; uint32_t v;
+@@ -192,21 +232,67 @@ static RAMFN uint32_t fl_status_ram(void)                /* SR1 | SR2 << 8 */
+     fl_exit(&s);
+     return v;
+ }
++#endif
+ 
+ static RAMFN int fl_erase4k_ram(uint32_t off, uint32_t *took_us)
+ {
+     fl_saved_t s; int rc;
+     if (!FL_RANGE_OK(off, 0x1000u) || (off & 0xFFFu))
+         return -1;
+-    if (fl_enter(&s)) return -2;
+-    fl_wren();
+-    if (!(fl_rdsr(0x05) & 2u)) rc = -3;           /* WEL did not set */
++    if (FLC(fl_enter)(&s)) return -2;
++    FLC(fl_wren)();
++    if (!(FLC(fl_rdsr)(0x05) & 2u)) rc = -3;           /* WEL did not set */
+     else {
+-        fl_cs(0); fl_tx(0x20); fl_addr(off); fl_cs(1);
+-        fl_inval(off, 4096u);
+-        rc = fl_wait_ready(500000u, took_us);     /* generic NOR max 400 ms */
++        FLC(fl_cs)(0); FLC(fl_tx)(0x20); FLC(fl_addr)(off); FLC(fl_cs)(1);
++        FLC(fl_inval)(off, 4096u);
++        rc = FLC(fl_wait_ready)(500000u, took_us);     /* generic NOR max 400 ms */
+     }
+-    fl_exit(&s);
++    FLC(fl_exit)(&s);
++    return rc;
++}
++
 +/* One slice of a 4 KiB erase (start: the command, else a resume, 7Ah), the part busy at most slice_us, then
 + * suspended (75h) so XIP and the interrupts can run until the next slice: 1 = still erasing (suspended), 0 = done,
 + * < 0 = error. XIP never comes back while the part is busy: a part that does not suspend within 200 us has its erase
@@ -193,45 +344,69 @@ index c185578..c1f2dc5 100644
 +    fl_saved_t s; int rc = 1; uint32_t t0, took;
 +    if (!FL_RANGE_OK(off, 0x1000u) || (off & 0xFFFu))
 +        return -1;
-+    if (fl_enter(&s)) return -2;
++    if (FLC(fl_enter)(&s)) return -2;
 +    if (start) {
-+        fl_wren();
-+        if (!(fl_rdsr(0x05) & 2u)) { fl_exit(&s); return -3; }
-+        fl_cs(0); fl_tx(0x20); fl_addr(off); fl_cs(1);
++        FLC(fl_wren)();
++        if (!(FLC(fl_rdsr)(0x05) & 2u)) { FLC(fl_exit)(&s); return -3; }
++        FLC(fl_cs)(0); FLC(fl_tx)(0x20); FLC(fl_addr)(off); FLC(fl_cs)(1);
 +    } else {
-+        fl_cs(0); fl_tx(0x7A); fl_cs(1);
++        FLC(fl_cs)(0); FLC(fl_tx)(0x7A); FLC(fl_cs)(1);
 +    }
 +    t0 = T4_CNT;
 +    for (;;) {
-+        fl_busy();
-+        if (!(fl_rdsr(0x05) & 1u)) {              /* idle: done, or the resume not taken yet (again) */
-+            if (!(fl_rdsr(0x35) & 0x84u)) { rc = 0; break; }
-+            fl_cs(0); fl_tx(0x7A); fl_cs(1);
++        FLC(fl_busy)();
++        if (!(FLC(fl_rdsr)(0x05) & 1u)) {              /* idle: done, or the resume not taken yet (again) */
++            if (!(FLC(fl_rdsr)(0x35) & 0x84u)) { rc = 0; break; }
++            FLC(fl_cs)(0); FLC(fl_tx)(0x7A); FLC(fl_cs)(1);
 +        }
 +        if ((T4_CNT - t0) / 24u >= slice_us) {
-+            fl_cs(0); fl_tx(0x75); fl_cs(1);
++            FLC(fl_cs)(0); FLC(fl_tx)(0x75); FLC(fl_cs)(1);
 +            t0 = T4_CNT;
-+            while (fl_rdsr(0x05) & 1u) {
-+                fl_busy();
++            while (FLC(fl_rdsr)(0x05) & 1u) {
++                FLC(fl_busy)();
 +                if ((T4_CNT - t0) / 24u > 200u) { /* no suspend: wait it out */
-+                    rc = fl_wait_ready(500000u, &took);
++                    rc = FLC(fl_wait_ready)(500000u, &took);
 +                    break;
 +                }
 +            }
-+            if (rc == 1 && !(fl_rdsr(0x35) & 0x84u))
++            if (rc == 1 && !(FLC(fl_rdsr)(0x35) & 0x84u))
 +                rc = 0;                           /* it finished just before the suspend */
 +            break;
 +        }
 +    }
 +    if (rc != 1)
-+        fl_inval(off, 4096u);
-+    fl_exit(&s);
-+    return rc;
-+}
-+
- static RAMFN int fl_prog_ram(uint32_t off, const uint8_t *src, uint32_t n, uint32_t *took_us)
- {
++        FLC(fl_inval)(off, 4096u);
++    FLC(fl_exit)(&s);
+     return rc;
+ }
+ 
+@@ -215,17 +301,17 @@ static RAMFN int fl_prog_ram(uint32_t off, const uint8_t *src, uint32_t n, uint3
      fl_saved_t s; int rc; uint32_t i;
+     if (!FL_RANGE_OK(off, n) ||
+         n == 0 || n > 256u || ((off & 0xFFu) + n) > 256u) return -1;    /* one page, no wrap */
+-    if (fl_enter(&s)) return -2;
+-    fl_wren();
+-    if (!(fl_rdsr(0x05) & 2u)) rc = -3;
++    if (FLC(fl_enter)(&s)) return -2;
++    FLC(fl_wren)();
++    if (!(FLC(fl_rdsr)(0x05) & 2u)) rc = -3;
+     else {
+-        fl_cs(0); fl_tx(0x02); fl_addr(off);
+-        for (i = 0; i < n; i++) fl_tx(src[i]);
+-        fl_cs(1);
+-        fl_inval(off, n);
+-        rc = fl_wait_ready(10000u, took_us);      /* generic NOR max 3 ms */
++        FLC(fl_cs)(0); FLC(fl_tx)(0x02); FLC(fl_addr)(off);
++        for (i = 0; i < n; i++) FLC(fl_tx)(src[i]);
++        FLC(fl_cs)(1);
++        FLC(fl_inval)(off, n);
++        rc = FLC(fl_wait_ready)(10000u, took_us);      /* generic NOR max 3 ms */
+     }
+-    fl_exit(&s);
++    FLC(fl_exit)(&s);
+     return rc;
+ }
+ 
 diff --git a/chip/usb.c b/chip/usb.c
 index bdf6769..32efeb3 100644
 --- a/chip/usb.c
