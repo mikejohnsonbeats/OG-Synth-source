@@ -1,3 +1,34 @@
+diff --git a/boards/fm1/fm1_audio.h b/boards/fm1/fm1_audio.h
+index b19aebd..77f906e 100644
+--- a/boards/fm1/fm1_audio.h
++++ b/boards/fm1/fm1_audio.h
+@@ -10,6 +10,9 @@
+  *                 if (p & FM1_AUDIO_HALF) { fill fm1_audio_free_half();
+  *                                           fm1_audio_ack_half(); }
+  *   fm1_audio_stop()      DMA off (crash screen, UBOOT): no looping buzz
++ *   fm1_audio_pause()     (OGS 2.3) DMA off and its pendings cleared: no more halves until fm1_audio_restart
++ *   fm1_audio_restart(buf, half_words)   (OGS 2.3) after fm1_audio_pause: another buffer (zeroed by the caller) and length,
++ *                         DMA on again; the codec and ALNK's clocks stay as fm1_audio_init set them
+  */
+ #pragma once
+ #include <stdint.h>
+@@ -87,3 +90,16 @@ FM1_INLINE void fm1_audio_ack_aux(uint8_t p)   /* the other three pendings */
+ FM1_INLINE uint32_t fm1_audio_free_half(void) { return ((FM1_ALNK_CON0 >> 15) & 1u) ^ 1u; }   /* 0 / 1 */
+ FM1_INLINE void fm1_audio_ack_half(void) { FM1_ALNK_CON2 |= 0x08u; }
+ FM1_INLINE void fm1_audio_stop(void) { FM1_ALNK_CON0 &= ~0x800u; }
++FM1_INLINE void fm1_audio_pause(void)
++{
++    FM1_ALNK_CON0 &= ~0x800u;
++    FM1_ALNK_CON2 = 0x0Fu;                    /* the four pendings cleared, as at init */
++}
++FM1_INLINE void fm1_audio_restart(int32_t *buf, uint32_t half_words)   /* the same steps as fm1_audio_init's last ones */
++{
++    FM1_ALNK_CON0 &= ~0x800u;
++    FM1_ALNK_LEN = half_words;
++    FM1_ALNK_ADR3 = (uint32_t)(uintptr_t)buf;
++    FM1_ALNK_CON2 = 0x0Fu;
++    FM1_ALNK_CON0 |= 0x800u;
++}
 diff --git a/boards/fm1/fm1_input.h b/boards/fm1/fm1_input.h
 index c43e7a8..70b94bb 100644
 --- a/boards/fm1/fm1_input.h
@@ -171,11 +202,227 @@ index aca0d08..757779b 100644
  	[r3 + 0x20] = r1	/* icfg as handed over */
  	[r3 + 0x24] = r2	/* psr */
  	[r3 + 0x28] = r0	/* boot-parameter pointer */
+diff --git a/chip/fm1_cache_ram.h b/chip/fm1_cache_ram.h
+new file mode 100644
+index 0000000..283a490
+--- /dev/null
++++ b/chip/fm1_cache_ram.h
+@@ -0,0 +1,155 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 Henri David: from Optimist (github.com/w0ts/optimist, firmware/hal/fm1_cache.h, 9a1360ab), offered
++ *   there under GPL-3.0-only OR MPL-2.0 (Optimist 3815869f, LICENSING.md "The cache RAM"); taken here
++ *   under MPL-2.0
++ * Written against the public JieLi AC79 SDK (Apache-2.0); see NOTICE. */
++/* Data-cache ways as RAM: 1..7 of the 8 data-cache ways (4 KiB each) used as plain RAM at 0x01F28000 + way x 4 KiB,
++ * as M-VAVE's FM-1 firmware (V15, 7 ways) and the AC79 SDK's flash-only builds do (cpu/wl82/sdk_ld_sfc.c
++ * FREE_DACHE_WAY = 7, its cache_ram region; it keeps its system tables and lwIP's pools there). Ways 0..n-1 become
++ * RAM, the top 8 - n stay a cache; all 8 instruction-cache ways (the flash's code) stay caches.
++ *
++ * The registers (corex2, the SDK's asm/csfr.h): CACHE_CON 0x01EEE008 (bit 14 idle, read only; bit 8 the cache on, bit
++ * 9 on for SDRAM / PSRAM), DCACHE_WAY 0x01EEE00C, ICACHE_WAY 0x01EEE010; one set for the corex2 cluster (beside its
++ * C0_CON and C1_CON), not one per core. A set bit is a way kept as a cache: DCACHE_WAY holds three 8-bit masks (bits
++ * 0..7, 8..15, 16..23; which requester each serves is not known: all three get the same), ICACHE_WAY two. The
++ * sequence (the SDK's cache_way_config, as V15 runs it from RAM): wait for idle; CACHE_CON bits 8-9 off; the masks;
++ * every tag invalid (0x01F00000..0x01F04000, 0x01F08000..0x01F0A200, 0x01F0B000..0x01F0B200 zeroed); CACHE_CON back
++ * as it was. With the cache off nothing may be fetched from the flash: fm1_cache_set is RAM code (.ram_text, copied
++ * before it runs), calls nothing (its loops volatile: no memset), and runs with the interrupts off and the second
++ * core stopped.
++ *
++ *   fm1_cache_ram_init(n)   once at the start, after .ram_text is copied, before the second core, the interrupts and
++ *                           anything that uses the memory: n ways as RAM, tested (each word its address pattern, then
++ *                           the complement, read back after each whole pass: an aliased way shows), zeroed. A cache
++ *                           that never idles, masks that do not read back, or a failed test: the masks back as the
++ *                           boot loader left them, the status says which, and fm1_cache_ram_bytes() is 0
++ *   fm1_cache_ram_bytes()   the bytes usable from FM1_CR_LO (0: none: not asked for, or the test failed)
++ *   fm1_cr                  the result and the registers before and after (a readout)
++ *
++ * Measured on one FM-1 (Optimist, 2026-10-18 .. 25): the test passes; the memory is as fast as main RAM (35 ns a read);
++ * 2 ways in daily use for days, no fault; with 7 ways flash data reads over 16 KiB are 57x slower (1.7 us against
++ * 32 ns: the flash's data goes through this cache, 4 KiB of it left), so fewer ways keep the flash's data fast. Not
++ * measured: the second core's and DMA's access to it.
++ *
++ * The host (tests/cache_ram_test.c) builds the same code over a model: FM1_CR_P maps an address, FM1_CR_RD reads a
++ * word of the test, FM1_CR_SET_DONE runs after the masks are written, FM1_CR_SYNC and FM1_CR_RAMFN as below. */
++#pragma once
++#include <stdint.h>
++#include "fm1_cc.h"
++
++#define FM1_CR_LO 0x01F28000u                         /* data way 0 */
++#define FM1_CR_WAY 4096u
++#define FM1_CR_MAX 7u                                 /* (one way at least stays a cache) */
++enum { FM1_CR_OFF, FM1_CR_OK, FM1_CR_BUSY, FM1_CR_REG, FM1_CR_BAD };   /* not asked / ready / never idle / masks not
++                                                                        * taken / the test failed (all put back) */
++typedef struct {
++    uint32_t status, ways;                            /* the result; the ways asked for */
++    uint32_t con, dway0, iway0;                       /* CACHE_CON and the masks as the boot loader left them */
++    uint32_t dway, iway, bad_at;                      /* the masks read back after; the first failing address */
++} fm1_cr_t;
++static fm1_cr_t fm1_cr;
++
++FM1_INLINE uint32_t fm1_cache_ram_bytes(void) { return fm1_cr.status == FM1_CR_OK ? fm1_cr.ways * FM1_CR_WAY : 0u; }
++
++#ifndef FM1_CR_P
++#define FM1_CR_P(a) ((volatile uint32_t *)(uintptr_t)(a))
++#endif
++#ifndef FM1_CR_RD
++#define FM1_CR_RD(p) (*(p))
++#endif
++#ifndef FM1_CR_SET_DONE
++#define FM1_CR_SET_DONE() ((void)0)
++#endif
++#ifndef FM1_CR_SYNC
++#ifdef __PI32V2__
++#define FM1_CR_SYNC() __asm__ volatile("csync\n\tssync" ::: "memory")
++#else
++#define FM1_CR_SYNC() __asm__ volatile("" ::: "memory")
++#endif
++#endif
++#ifndef FM1_CR_RAMFN
++#define FM1_CR_RAMFN __attribute__((section(".ram_text"), noinline, used))
++#endif
++#define FM1_CR_CON FM1_CR_P(0x01EEE008u)
++#define FM1_CR_DWAY FM1_CR_P(0x01EEE00Cu)
++#define FM1_CR_IWAY FM1_CR_P(0x01EEE010u)
++
++FM1_INLINE void fm1_cr_zero(uint32_t lo, uint32_t hi)
++{
++    uint32_t a;
++    for (a = lo; a < hi; a += 4u)
++        *FM1_CR_P(a) = 0;
++}
++
++/* the masks set, every tag invalid; RAM only, interrupts off. 0: the cache never went idle (nothing changed) */
++static FM1_CR_RAMFN uint32_t fm1_cache_set(uint32_t dway, uint32_t iway)
++{
++    uint32_t con, n = 2400000u;                       /* (~10 ms at 240 MHz: a fill never takes that long) */
++    while (!(*FM1_CR_CON & 0x4000u))
++        if (!--n)
++            return 0;
++    con = *FM1_CR_CON;
++    *FM1_CR_CON = con & ~0x300u;
++    FM1_CR_SYNC();
++    *FM1_CR_DWAY = dway;
++    *FM1_CR_IWAY = iway;
++    FM1_CR_SET_DONE();
++    fm1_cr_zero(0x01F00000u, 0x01F04000u);
++    fm1_cr_zero(0x01F08000u, 0x01F0A200u);
++    fm1_cr_zero(0x01F0B000u, 0x01F0B200u);
++    FM1_CR_SYNC();
++    *FM1_CR_CON = con;                                /* (bits 8-9 as they were) */
++    FM1_CR_SYNC();
++    return 1;
++}
++
++/* lo .. hi: each word its address pattern, then the complement, read back after the whole pass. 0 good, else the
++ * first failing address. Ends zeroed */
++static uint32_t fm1_cache_test(uint32_t lo, uint32_t hi)
++{
++    uint32_t pass, x, a;
++    for (pass = 0; pass < 2u; pass++) {
++        x = pass ? 0xFFFFFFFFu : 0u;
++        for (a = lo; a < hi; a += 4u)
++            *FM1_CR_P(a) = (a ^ 0x5AC3A53Cu) ^ x;
++        FM1_CR_SYNC();
++        for (a = lo; a < hi; a += 4u)
++            if (FM1_CR_RD(FM1_CR_P(a)) != ((a ^ 0x5AC3A53Cu) ^ x))
++                return a;
++    }
++    fm1_cr_zero(lo, hi);
++    return 0;
++}
++
++/* once at the start (see the top): ways 0 does nothing (FM1_CR_OFF) */
++static void fm1_cache_ram_init(uint32_t ways)
++{
++    uint32_t (*volatile set)(uint32_t, uint32_t) = fm1_cache_set;   /* (XIP -> RAM: past the 23-bit call range) */
++    uint32_t keep, dw, iw;
++    fm1_cr.ways = ways;
++    if (!ways || ways > FM1_CR_MAX) {
++        fm1_cr.status = FM1_CR_OFF;
++        return;
++    }
++    keep = (0xFFu << ways) & 0xFFu;                   /* (a mask byte: the ways kept as a cache) */
++    fm1_cr.con = *FM1_CR_CON;
++    fm1_cr.dway0 = *FM1_CR_DWAY;
++    fm1_cr.iway0 = *FM1_CR_IWAY;
++    dw = (fm1_cr.dway0 & 0xFF000000u) | keep | keep << 8 | keep << 16;
++    iw = (fm1_cr.iway0 & 0xFFFF0000u) | 0x0000FFFFu;
++    if (!set(dw, iw)) {
++        fm1_cr.status = FM1_CR_BUSY;
++        return;
++    }
++    fm1_cr.dway = *FM1_CR_DWAY;
++    fm1_cr.iway = *FM1_CR_IWAY;
++    if (fm1_cr.dway != dw || fm1_cr.iway != iw)
++        fm1_cr.status = FM1_CR_REG;
++    else if ((fm1_cr.bad_at = fm1_cache_test(FM1_CR_LO, FM1_CR_LO + ways * FM1_CR_WAY)) != 0)
++        fm1_cr.status = FM1_CR_BAD;
++    else {
++        fm1_cr.status = FM1_CR_OK;
++        return;
++    }
++    set(fm1_cr.dway0, fm1_cr.iway0);                  /* back as the boot loader left them: nothing is placed there */
++}
 diff --git a/chip/fm1_cpu1.h b/chip/fm1_cpu1.h
-index 245bfb4..af2bd9d 100644
+index 245bfb4..474f84d 100644
 --- a/chip/fm1_cpu1.h
 +++ b/chip/fm1_cpu1.h
-@@ -180,7 +180,7 @@ static void __attribute__((noreturn)) fm1_cpu1_failure(uint32_t why, uint32_t pc
+@@ -94,6 +94,21 @@ static uint8_t fm1_cpu1_gave_up;                /* why it is off (FM1_CPU1_*), 0
+ /* its faults (fm1_cpu1_fault_c): CPU0 reads count */
+ static struct { volatile uint32_t count; uint32_t echoes, cpu, dbg, emu, pc, rets; } fm1_cpu1_fault;
+ 
++#ifndef FM1_CPU1_PERF
++#define FM1_CPU1_PERF 0
++#endif
++#if FM1_CPU1_PERF
++#include "fm1_perf.h"
++/* (OGS 2.3, E0: a measurement build) CPU1's jobs measured on CPU1: its counters (fm1_perf.h) read at a job's start and
++ * end, up to 8 functions, each its runs and sums of the four counts (low words: cycles, IF, RD, WR). CPU0 sets on
++ * (and clears the table while it is 0); it reads the sums while CPU1 may be adding to them (a readout, not exact) */
++#define FM1_CPU1_PERF_N 8u
++static struct {
++    volatile uint32_t on;
++    volatile uint32_t j[FM1_CPU1_PERF_N][6];    /* fn, runs, cycles, IF, RD, WR */
++} fm1_cpu1_perf;
++#endif
++
+ /* one core until power-off. Not static, as fm1_crash: the compiler must not assume a zero start */
+ #define FM1_CPU1_BAR_MAGIC 0x52414231u          /* "1BAR" */
+ struct { uint32_t magic, barred, build; } fm1_cpu1_bar __attribute__((section(".noinit")));
+@@ -142,7 +157,32 @@ void __attribute__((section(".c1_text"), noreturn, used)) fm1_cpu1_main(void)
+             fm1_cpu1_fn fn = fm1_cpu1_mb.fn;
+             uint32_t arg = fm1_cpu1_mb.arg;
+             if (fm1_cpu1_mb.check == FM1_CPU1_CHECK(fn, arg, request)) {
++#if FM1_CPU1_PERF
++                if (fm1_cpu1_perf.on) {         /* (OGS 2.3, E0) the job's counts, on this core */
++                    uint32_t c[4], k;
++                    c[0] = FM1_C1_TL_CKCNTL;
++                    c[1] = FM1_C1_IF_UACNTL;
++                    c[2] = FM1_C1_RD_UACNTL;
++                    c[3] = FM1_C1_WR_UACNTL;
++                    fn(arg);
++                    c[0] = FM1_C1_TL_CKCNTL - c[0];
++                    c[1] = FM1_C1_IF_UACNTL - c[1];
++                    c[2] = FM1_C1_RD_UACNTL - c[2];
++                    c[3] = FM1_C1_WR_UACNTL - c[3];
++                    for (k = 0; k < FM1_CPU1_PERF_N; k++)
++                        if (fm1_cpu1_perf.j[k][0] == (uint32_t)(uintptr_t)fn || !fm1_cpu1_perf.j[k][0]) {
++                            fm1_cpu1_perf.j[k][0] = (uint32_t)(uintptr_t)fn;
++                            fm1_cpu1_perf.j[k][1]++;
++                            fm1_cpu1_perf.j[k][2] += c[0];
++                            fm1_cpu1_perf.j[k][3] += c[1];
++                            fm1_cpu1_perf.j[k][4] += c[2];
++                            fm1_cpu1_perf.j[k][5] += c[3];
++                            break;
++                        }
++                } else
++#endif
+                 fn(arg);                        /* the work itself runs from the flash */
++
+                 fm1_cpu1_mb.jobs++;
+                 done = request;
+                 FM1_CPU1_SYNC();
+@@ -180,7 +220,7 @@ static void __attribute__((noreturn)) fm1_cpu1_failure(uint32_t why, uint32_t pc
  
  /* CPU0: a failure. Without the fallback, a restart; with it, held for good (until power-off) and CPU0 works alone
   * (a job it may have been running is dropped) */
@@ -184,7 +431,7 @@ index 245bfb4..af2bd9d 100644
  {
      if (!FM1_CPU1_FALLBACK)
          fm1_cpu1_failure(why, why == FM1_CPU1_FAULT ? fm1_cpu1_fault.pc : fm1_cpu1_mb.misread,
-@@ -342,7 +342,7 @@ static int fm1_cpu1_fault_c(const uint32_t *f)
+@@ -342,7 +382,7 @@ static int fm1_cpu1_fault_c(const uint32_t *f)
      if (!cpu && fm1_cpu1_fault.count >= 16u)
          goto own;                               /* a hold that did not take */
      if (!cpu)
@@ -407,6 +654,241 @@ index c185578..02cc9ea 100644
      return rc;
  }
  
+diff --git a/chip/fm1_guard.h b/chip/fm1_guard.h
+index 0ae6a37..d3a4d56 100644
+--- a/chip/fm1_guard.h
++++ b/chip/fm1_guard.h
+@@ -119,6 +119,17 @@ static void fm1_guard_unlock_top(void)
+     fm1__dbg_lock();
+ }
+ 
++/* OGS (2.3): let the program counter up to hi, a CPU address in the XIP window above the image: a firmware that keeps
++ * code in its data area (fm1-base: an app's islands), once it has checked that the code there is its own. The one
++ * window then covers what lies between the image and hi as well (the second window is the RAM code's); 0: back to
++ * the image's end, as fm1_guard_enable sets it. Both cores fetch under these limits (fm1_cpu1.h opens and restores them) */
++static void fm1_guard_pc_top(uint32_t hi)
++{
++    fm1__dbg_unlock();
++    FM1_PC_LIMIT0_H = hi ? hi : (uint32_t)(uintptr_t)_etext;
++    fm1__dbg_lock();
++}
++
+ /* the code runs on the system stack: an interrupt (crt0 points ssp there; the main loop and the tasks of a
+  * scheduler run elsewhere). fm1-radio's test, for a shim that must not wait inside an interrupt */
+ FM1_INLINE int fm1_sp_in_isr(void)
+diff --git a/chip/fm1_irq.h b/chip/fm1_irq.h
+index df13e91..41a9a8e 100644
+--- a/chip/fm1_irq.h
++++ b/chip/fm1_irq.h
+@@ -5,7 +5,8 @@
+  *
+  *   fm1_irq_init()        first thing in cstart: all ICFG off, pendings and
+  *                         exception causes cleared, all 128 vectors -> fatal
+- *                         stubs (fm1_vec.S), vector 1 (CPU
++ *                         stubs (fm1_vec.S; OGS 2.3: two stubs, vector 1's
++ *                         and the others'), vector 1 (CPU
+  *                         exception) enabled at prio 7, ETM on, div0 trap
+  *                         off (see below).
+  *   fm1_irq_attach(n, h, prio)   h = asm wrapper (fm1_isr.S), prio 0..7
+@@ -79,8 +80,8 @@ static void fm1_irq_init(void)
+     if (!(FM1_DBG_WR_EN & 1u))
+         FM1_DBG_WR_EN = 0xE7u;                              /* unlock */
+     FM1_DBG_MSG_CLR = 0xFFFFFFFFu;
+-    for (i = 0; i < 128u; i++)
+-        FM1_VEC[i] = (uint32_t)(uintptr_t)(fm1_fatal_stubs + 6u * i);
++    for (i = 0; i < 128u; i++)                              /* (OGS 2.3: stub 1 the exception's, stub 0 the rest's) */
++        FM1_VEC[i] = (uint32_t)(uintptr_t)(fm1_fatal_stubs + (i == FM1_IRQ_EXCEPTION ? 6u : 0u));
+     FM1_ICFG(1) = (FM1_ICFG(1) & ~0xF0u) | 0xF0u;           /* exception: enable, prio 7 */
+     /* Divide-by-zero trap (EMU_CON bit 2): off. The compiler may run a divide ahead of the test
+      * that guards it, so a guarded divide by 0 would raise the CPU exception and reset the device.
+@@ -111,7 +112,7 @@ static int fm1_cpu1_fault_c(const uint32_t *f);   /* fm1_cpu1.h: 1 = the second
+ #endif
+ 
+ /* called from fm1_fatal_common (fm1_vec.S) with the saved frame:
+- * f[0..15] r0..r15, f[16] reti, f[17] rete, f[18] retx, f[19] stub+6,
++ * f[0..15] r0..r15, f[16] reti, f[17] rete, f[18] retx, f[19] stub+6 (OGS 2.3: stub 0 or 1, so vec is 0 or 1),
+  * f[20] psr, f[21] icfg, f[22] usp, f[23] ssp, f[24] sp, f[25] interrupted rets.
+  * Returns only to resume CPU0 after a fault of the second core's (FM1_CPU1) */
+ void fm1_fault_c(uint32_t *f)
+diff --git a/chip/fm1_perf.h b/chip/fm1_perf.h
+index 8e7d54a..0b1dbe3 100644
+--- a/chip/fm1_perf.h
++++ b/chip/fm1_perf.h
+@@ -8,10 +8,14 @@
+  *   C0_RD_UACNT  ... data reads, the same
+  *   C0_WR_UACNT  ... data writes, the same
+  *
+- * Not verified on hardware. Whether TL_CKCNT counts without anything enabled is unknown: the caller
+- * checks that it moves (fm1_perf_cycles_run) and falls back to TIMER4. The three stall counts are
+- * enabled by DBG_CON bits 0-2 ("if/of/ex_inv_en" in the SDK, which may also arm fault exceptions):
+- * only when asked, never at boot. Felucca's guards use DBG_EN (0x340), not DBG_CON (0x344). */
++ * DBG_CON bits 0-2 ("if/of/ex_inv_en" in the SDK) start all four, TL_CKCNT too: with DBG_CON at 0, as at
++ * boot, TL_CKCNT stays still (measured on an FM-1, felucca-bsp#18: 360,031 counts a ms with the bits set,
++ * 0 before and after; the SDK's cpu_effic_init sets them before it reads any counter). So
++ * fm1_perf_stalls_enable(1) is what starts the cycle counter as well; until then fm1_perf_cycles_run
++ * is 0 and a caller falls back to TIMER4. DBG_CON is written behind the debug unlock (DBG_WR_EN, as
++ * fm1_guard.h), which is left as it was found. The bits are set only when asked, never at boot: whether
++ * they are safe while the app runs (they may also arm fault exceptions) is not known. Felucca's guards use
++ * DBG_EN (0x340), not DBG_CON (0x344). */
+ #pragma once
+ #include <stdint.h>
+ #include "fm1_time.h"
+@@ -21,6 +25,9 @@
+ #define FM1_C0_WR_UACNTL (*(volatile uint32_t *)0x1EEE210u)
+ #define FM1_C0_TL_CKCNTL (*(volatile uint32_t *)0x1EEE218u)
+ #define FM1_DBG_CON (*(volatile uint32_t *)0x1EEE344u)
++#ifndef FM1_DBG_WR_EN
++#define FM1_DBG_WR_EN (*(volatile uint32_t *)0x1EEE240u)   /* (as fm1_irq.h) */
++#endif
+ 
+ static inline uint32_t fm1_perf_cycles(void) { return FM1_C0_TL_CKCNTL; }
+ 
+@@ -40,10 +47,122 @@ static inline void fm1_perf_stalls(uint32_t s[3])
+     s[2] = FM1_C0_WR_UACNTL;
+ }
+ 
++/* DBG_CON bits 0-2: the three stall counts and the cycle counter (TL_CKCNT) on or off */
+ static inline void fm1_perf_stalls_enable(int on)
+ {
++    uint32_t was = FM1_DBG_WR_EN & 1u;          /* (writing 0xE7 toggles the unlock) */
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
+     if (on)
+         FM1_DBG_CON |= 0x7u;
+     else
+         FM1_DBG_CON &= ~0x7u;
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
+ }
++
++/* (OGS 2.3, E0: a measurement build) the second core's counters too (asm/csfr.h: C1_* at 0x1EEE220.., the same order as
++ * core 0's), enabled by DBG_CON bits 8-10 as core 0's by bits 0-2 (cpu/wl82/debug.c's cpu_effic_init sets both). Either
++ * core reads either core's: the corex2 block is one. Whether bits 8-10 start core 1's cycle count as bits 0-2 start core
++ * 0's is not measured: a caller checks that it moves. */
++#define FM1_C1_IF_UACNTL (*(volatile uint32_t *)0x1EEE220u)
++#define FM1_C1_RD_UACNTL (*(volatile uint32_t *)0x1EEE228u)
++#define FM1_C1_WR_UACNTL (*(volatile uint32_t *)0x1EEE230u)
++#define FM1_C1_TL_CKCNTL (*(volatile uint32_t *)0x1EEE238u)
++#define FM1_PERF_BITS(mask) (((mask) & 1u ? 0x7u : 0u) | ((mask) & 2u ? 0x700u : 0u))   /* core 0: bit 0 of mask */
++
++/* one core's counts, low words: out[0] cycles (TL), out[1] IF, out[2] RD, out[3] WR stalls (a difference wraps at 2^32:
++ * 11.9 s at 360 MHz) */
++static inline void fm1_perf_read(uint32_t core, uint32_t out[4])
++{
++    if (core) {
++        out[0] = FM1_C1_TL_CKCNTL;
++        out[1] = FM1_C1_IF_UACNTL;
++        out[2] = FM1_C1_RD_UACNTL;
++        out[3] = FM1_C1_WR_UACNTL;
++    } else {
++        out[0] = FM1_C0_TL_CKCNTL;
++        out[1] = FM1_C0_IF_UACNTL;
++        out[2] = FM1_C0_RD_UACNTL;
++        out[3] = FM1_C0_WR_UACNTL;
++    }
++}
++
++/* the counter bits of the cores in mask (bit 0 core 0, bit 1 core 1) on or off, behind the debug unlock (left as it was
++ * found, as fm1_perf_stalls_enable); DBG_CON's other bits untouched. Returns DBG_CON as it was, for fm1_perf_restore.
++ * The caller keeps the interrupts off around it (the unlock is one toggle) */
++static inline uint32_t fm1_perf_enable(uint32_t mask, int on)
++{
++    uint32_t was = FM1_DBG_WR_EN & 1u, old;
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
++    old = FM1_DBG_CON;
++    FM1_DBG_CON = on ? old | FM1_PERF_BITS(mask) : old & ~FM1_PERF_BITS(mask);
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
++    return old;
++}
++
++/* the counter bits (0-2, 8-10) back as old had them (fm1_perf_enable's return); the rest of DBG_CON untouched */
++static inline void fm1_perf_restore(uint32_t old)
++{
++    uint32_t was = FM1_DBG_WR_EN & 1u;
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
++    FM1_DBG_CON = (FM1_DBG_CON & ~FM1_PERF_BITS(3u)) | (old & FM1_PERF_BITS(3u));
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
++}
++
++/* (OGS 2.3, E0) the counter bits of exactly the cores in mask on (bit 0 core 0: DBG_CON bits 0-2, bit 1 core 1: bits
++ * 8-10), the other core's off; mask 0: all off, whatever a reset or an earlier build left (the SDK keeps them off:
++ * debug.c cpu_effic_init is under #if 0 — off is the state a release runs in). DBG_CON's other bits untouched, behind the
++ * debug unlock left as found. The caller keeps the interrupts off around it */
++static inline void fm1_perf_set(uint32_t mask)
++{
++    uint32_t was = FM1_DBG_WR_EN & 1u;
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
++    FM1_DBG_CON = (FM1_DBG_CON & ~FM1_PERF_BITS(3u)) | FM1_PERF_BITS(mask);
++    if (!was)
++        FM1_DBG_WR_EN = 0xE7u;
++}
++
++/* registers as they are, reads only (a readout of the setup the boot loader left): out[0] C0_CON, [1] C1_CON, [2]
++
++ * CACHE_CON, [3] DCACHE_WAY, [4] ICACHE_WAY (corex2 0x1EEE000..0x1EEE010), [5] DBG_CON, [6] DBG_EN (0x1EEE340), [7]
++ * SFC_CON (0x40200), [8] SFC_BAUD (0x40204) */
++static inline void fm1_perf_regs(uint32_t out[9])
++{
++    uint32_t i;
++    for (i = 0; i < 5u; i++)
++        out[i] = ((volatile const uint32_t *)0x1EEE000u)[i];
++    out[5] = FM1_DBG_CON;
++    out[6] = *(volatile const uint32_t *)0x1EEE340u;
++    out[7] = *(volatile const uint32_t *)0x40200u;
++    out[8] = *(volatile const uint32_t *)0x40204u;
++}
++
++#if FM1_PERF_CAL
++/* (OGS 2.3, E0) a calibration case: a loop in RAM (.ram_text; called from the flash through a pointer) with no memory
++ * access, n steps: the IF / RD / WR counts that come with its branches alone */
++static __attribute__((section(".ram_text"), noinline, used)) uint32_t fm1_perf_ramloop(uint32_t n)
++{
++    uint32_t x = 1u;
++    while (n--) {
++        x = x * 3u + 1u;
++        __asm__ volatile("" : "+r"(x));          /* (the loop stays: x not known) */
++    }
++    return x;
++}
++/* (OGS 3.0.0, R8 E2) its twin in the flash (.text): the same body and flags — the same loop from RAM and from the warm flash */
++static __attribute__((noinline, used)) uint32_t fm1_perf_flashloop(uint32_t n)
++{
++    uint32_t x = 1u;
++    while (n--) {
++        x = x * 3u + 1u;
++        __asm__ volatile("" : "+r"(x));
++    }
++    return x;
++}
++#endif
+diff --git a/chip/fm1_vec.S b/chip/fm1_vec.S
+index 3c3d7d4..2181366 100644
+--- a/chip/fm1_vec.S
++++ b/chip/fm1_vec.S
+@@ -1,13 +1,15 @@
+ /* SPDX-License-Identifier: MPL-2.0
+  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments
+  * Copyright (C) 2026 Kerem Kilic (Ellic Studio): the resume after a fault of the second core's (from Melodee) */
+-/* 128 fatal-vector stubs, 6 bytes each: VEC[n] = fm1_fatal_stubs + 6*n.
+- * The call leaves rets = stub + 6, so common code recovers n. */
++/* OGS (2.3): two fatal-vector stubs, 6 bytes each, in place of 128 (756 bytes of the image): stub 1 is vector 1's
++ * (the CPU exception), stub 0 every other vector's (fm1_irq_init). The call leaves rets = stub + 6, so common code
++ * recovers which: the report says vec 1 for an exception as before, vec 0 for an interrupt nobody attached
++ * (before: its number). */
+ 	.section .text.fm1vec,"ax",@progbits
+ 	.globl fm1_fatal_stubs
+ 	.balign 2
+ fm1_fatal_stubs:
+-	.rept 128
++	.rept 2
+ 	[--sp] = {rets}
+ 	call fm1_fatal_common
+ 	.endr
 diff --git a/chip/usb.c b/chip/usb.c
 index bdf6769..32efeb3 100644
 --- a/chip/usb.c
@@ -973,6 +1455,374 @@ index 0000000..1f6b5cb
 +    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 +    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 +};
+diff --git a/loader/ldr_core.c b/loader/ldr_core.c
+index 90d5308..8dd4208 100644
+--- a/loader/ldr_core.c
++++ b/loader/ldr_core.c
+@@ -16,6 +16,13 @@
+  *      sectors that are already equal, and verifies each one; a sector that
+  *      comes in different from the checked pass is read again, never written;
+  *      the flash head (SPL, isd_config) is never written;
++ *   3c. (OGS 2.3) writes the package's extra regions (ldr_xres: the app's read-only data kept out of its image, in
++ *      the two sectors of the plain window that no firmware of ours ever used, LDR_X1_LO..LDR_X1_HI), the app being
++ *      written already: nothing there decides whether the FM-1 starts, and a failure there never fails the install
++ *      (the app does without and says so);
++ *   3d. (OGS 2.3) writes the islands (ldr_isl: more of the app's read-only data, in the half that fourteen of its saved
++ *      objects gave up of their A/B sector pairs), sending home first a copy an older firmware saved there (ldr_home):
++ *      never failing the install either;
+  *   4. asks 0xF0000000 ("success"), then invalidates the update record (RAM
+  *      and flash: 4K boundary - 256 between 0x93000 and 0xFC000, outside
+  *      Felucca's store, where only user data lives) so the SPL boots the new
+@@ -36,6 +43,27 @@
+ #define LDR_DATA_HI 0xE0000u                    /* bytes (user samples) the host writes */
+ #define LDR_NSEC ((LDR_APP_HI - LDR_APP_LO) >> 12)
+ #define LDR_FL_MAX 0x100000u                    /* flash.bin: at most the 1 MiB part */
++#define LDR_XRES_TYPE 102u                      /* (OGS 2.3, after felucca-bsp 1469240) an extra region (fm1-base
++                                                 * tools/fm1pkg_make.py XRES_TYPE): its flash address in its UFW entry */
++#define LDR_RES_AT 0x14u                        /* ... at this byte */
++#define LDR_XRES_MAX 4u                         /* the package's first 4 are written, the rest ignored */
++#define LDR_X1_LO 0xE5000u                      /* the window an extra region may take: the two sectors above the */
++#define LDR_X1_HI 0xE7000u                      /* staging (ota.c OTA_AREA, 5 sectors); OGS keeps its patterns from
++                                                 * 0xE7000 up and its saved objects elsewhere (app.h APP_STORE_MAP) */
++#define LDR_ISL_TYPE 103u                       /* (OGS 2.3) the islands' pack (fm1-base tools/fm1pkg_make.py ISL_TYPE):
++                                                 * 8 KiB a piece, piece k for island k */
++#define LDR_ISL_N 7u                             /* (OGS 2.3, miejsce: opcja 1) was 5: two more, 0x9D000, 0xDD000 */
++#define LDR_ST_MAGIC 0x30583058u                /* a saved object's copy (fm1-base device/storage.c): "X0X0", ... */
++#define LDR_ST_MAX 3840u                        /* ... its payload from byte 256 of the sector, this long at most */
++/* (OGS 2.3) the islands, in the store's part of the flash (OG Synth app/app.h APP_STORE_HOME): each two sectors from
++ * at, and the object (its number: the type in a copy's header) whose pair each of the two is the other half of. The
++ * object lives in the pair's other sector for good (its home, s ^ 0x1000: the pairs start at even sectors). (opcja 1) 0xDE000: object 23's (OG Synth's
++ * OBJ_MSTR; OBJ_BLE, 2, shares the pair: no OG Synth firmware has Bluetooth, a copy of its there is not kept) */
++static const struct {
++    uint32_t at;
++    uint8_t obj[2];
++} LDR_ISL[LDR_ISL_N] = {{0xC1000u, {16, 15}}, {0xC5000u, {14, 13}}, {0xCF000u, {9, 7}}, {0xD3000u, {8, 4}},
++                        {0xD7000u, {5, 6}}, {0x9D000u, {18, 17}}, {0xDD000u, {1, 23}}};
+ 
+ static int ldr_fread(uint32_t off, void *p, uint32_t n);
+ static int ldr_erase(uint32_t off);
+@@ -88,8 +116,8 @@ static int ldr_chip_key(uint32_t *key)
+ }
+ 
+ /* 2b. flash.bin [0, fl_size) from the host, before any erase: its CRC16 must be the UFW entry's (want); sc gets
+- * the CRC16 of each app sector as it came in */
+-static int ldr_check(uint32_t fl_off, uint32_t fl_size, uint32_t want, uint16_t *sc, uint8_t *b)
++ * the CRC16 of each app sector as it came in. total: the bar's scale */
++static int ldr_check(uint32_t fl_off, uint32_t fl_size, uint32_t want, uint16_t *sc, uint8_t *b, uint32_t total)
+ {
+     uint32_t i, n, crc = 0;
+     for (i = 0; i < fl_size; i += n) {
+@@ -98,7 +126,7 @@ static int ldr_check(uint32_t fl_off, uint32_t fl_size, uint32_t want, uint16_t
+             return -7;
+         crc = ota_crc16(b, n, crc);
+         if (!((i + n) & 0xFFFu))
+-            ldr_progress(i + n, fl_size + (LDR_APP_HI - LDR_APP_LO));
++            ldr_progress(i + n, total);
+         if (i >= LDR_APP_LO && i < LDR_APP_HI) {     /* (512-byte reads from 0: never across a sector) */
+             uint32_t k = (i - LDR_APP_LO) >> 12;
+             sc[k] = (uint16_t)ota_crc16(b, n, (i & 0xFFFu) ? sc[k] : 0u);
+@@ -107,11 +135,236 @@ static int ldr_check(uint32_t fl_off, uint32_t fl_size, uint32_t want, uint16_t
+     return crc == want ? 0 : -12;
+ }
+ 
++/* an update record as the loader takes one: "AT" at bytes 6..7, a nonzero CRC-16 at 0 over the 78 bytes from 2 */
++static int ldr_is_record(const uint8_t *r)
++{
++    return ota_rd16(r + 6) == 0x5441u && ota_rd16(r) && ota_rd16(r) == ota_crc16(r + 2, 78, 0);
++}
++
++/* erase (unless erased already), program, verify: twice at most */
++static int ldr_write_sector(uint32_t s, const uint8_t *sec, uint8_t *cur, uint32_t erased)
++{
++    uint32_t tries, k;
++    for (tries = 0; tries < 2u; tries++) {
++        if (!(erased && !tries) && ldr_erase(s))
++            return -9;
++        for (k = 0; k < 0x1000u; k += 256u)
++            if (ldr_prog(s + k, sec + k, 256))
++                return -10;
++        if (ldr_fread(s, cur, 0x1000u))
++            return -8;
++        if (ota_memeq(sec, cur, 0x1000u))
++            return 0;
++    }
++    return -11;                                          /* verify failed twice */
++}
++
++/* a sector of the package from src, 512 bytes at a time (every host) */
++static int ldr_pkg(uint32_t src, uint8_t *b)
++{
++    uint32_t k;
++    for (k = 0; k < 0x1000u; k += 512u)
++        if (ota_read(src + k, b + k, 512))
++            return -1;
++    return 0;
++}
++
++/* (OGS 2.3, after felucca-bsp 1469240 ldr_xres_entry) the package's k-th extra region (type LDR_XRES_TYPE,
++ * k < LDR_XRES_MAX, in the package's order; the entry list as ota_ufw left it, decoded): x = its offset, length,
++ * place and the UFW entry's CRC16 of it; 0 if there is none */
++static int ldr_xres_entry(const uint8_t *hdr, uint32_t k, uint32_t *x)
++{
++    uint32_t i;
++    for (i = 0; i < ota_rd16(hdr + 8) && k < LDR_XRES_MAX; i++) {
++        const uint8_t *e = hdr + 0x40 + i * 0x50u;
++        if (ota_rd16(e) == LDR_XRES_TYPE && !k--) {
++            x[0] = ota_rd32(e + 8);
++            x[1] = ota_rd32(e + 12);
++            x[2] = ota_rd32(e + LDR_RES_AT);
++            x[3] = ota_rd16(e + 4);
++            return 1;
++        }
++    }
++    return 0;
++}
++
++/* an extra region's share of the bar: its length, 0 for one the window does not hold (never written) */
++static uint32_t ldr_xres_len(const uint32_t *x)
++{
++    return x[1] <= LDR_X1_HI - LDR_X1_LO ? x[1] : 0;
++}
++
++/* 3c. (OGS 2.3, after felucca-bsp 1469240 ldr_xres) an extra region (x: ldr_xres_entry's) from the package: raw bytes
++ * for whole sectors of [LDR_X1_LO, LDR_X1_HI), or nothing is done. The loader keeps no record there: the app checks
++ * what it reads (its own header and sum, in the first sector; written last, it stands only over the rest). Kept when
++ * the flash's CRC16 over the region is the entry's (an update that keeps it reads nothing from the host). Whatever
++ * else is there goes: the two sectors are the installed app's from now on (another firmware's autosave, Felucca's
++ * FL_AUTO, is not kept). Otherwise the first sector goes blank first, every other sector that differs is written and
++ * verified, then the first one, only when the bytes that came, the first sector read again among them, have the
++ * entry's CRC16. A sector of the package's that reads as an update record at +0xF00 (step 4 would erase it) stops the
++ * write there, the first sector left blank. done, total: the bar */
++static void ldr_xres(const uint32_t *x, uint8_t *sec, uint8_t *cur, uint32_t done, uint32_t total)
++{
++    const uint32_t off = x[0], size = x[1], base = x[2];
++    uint32_t s, c = 0, c0;
++    if (!off || !size || (size & 0xFFFu) || (base & 0xFFFu) || base < LDR_X1_LO || base >= LDR_X1_HI ||
++        size > LDR_X1_HI - base)
++        return;
++    for (s = base; s < base + size; s += 0x1000u) {
++        if (ldr_fread(s, cur, 0x1000u))
++            return;
++        c = ota_crc16(cur, 0x1000u, c);
++    }
++    if (c == x[3] || ldr_pkg(off, sec))
++        return;                                          /* the package's already (or the host stopped) */
++    c = c0 = ota_crc16(sec, 0x1000u, 0);                 /* (the first sector's, as it comes again at the end) */
++    if (ldr_erase(base))                                 /* the first sector (the app's header) goes first */
++        return;
++    for (s = base + 0x1000u; s < base + size; s += 0x1000u) {
++        if (ldr_pkg(off + (s - base), sec) || ldr_is_record(sec + 0xF00u) || ldr_fread(s, cur, 0x1000u) ||
++            (!ota_memeq(sec, cur, 0x1000u) && ldr_write_sector(s, sec, cur, 0)))
++            return;
++        c = ota_crc16(sec, 0x1000u, c);
++        ldr_progress(done += 0x1000u, total);
++    }
++    if (c == x[3] && !ldr_pkg(off, sec) && ota_crc16(sec, 0x1000u, 0) == c0 && !ldr_is_record(sec + 0xF00u))
++        (void)ldr_write_sector(base, sec, cur, 1);
++}
++
++/* the extra regions' share of the bar */
++static uint32_t ldr_xres_bytes(const uint8_t *hdr)
++{
++    uint32_t k, x[4], n = 0;
++    for (k = 0; ldr_xres_entry(hdr, k, x); k++)
++        n += ldr_xres_len(x);
++    return n;
++}
++
++/* zlib's crc32(c, p, n), 4 bits a step: chains (fm1-base device/storage.c st_crc32c, the store's sum) */
++static uint32_t ldr_crc32(uint32_t c, const uint8_t *p, uint32_t n)
++{
++    static const uint32_t T[16] = {
++        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
++        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu};
++    c = ~c;
++    while (n--) {
++        c ^= *p++;
++        c = (c >> 4) ^ T[c & 15u];
++        c = (c >> 4) ^ T[c & 15u];
++    }
++    return ~c;
++}
++
++/* h: the first 32 bytes of a sector. A commit record of object obj's, as storage.c st_head takes one: 1 */
++static int ldr_st_head(const uint8_t *h, uint32_t obj)
++{
++    return ota_rd32(h) == LDR_ST_MAGIC && ota_rd16(h + 4) == obj && ota_rd32(h + 12) <= LDR_ST_MAX &&
++           ota_rd32(h + 28) == ldr_crc32(0, h, 28);
++}
++
++/* the payload of the copy in sector s (h: its header) has the header's sum, as storage.c st_body: 1 */
++static int ldr_st_body(uint32_t s, const uint8_t *h)
++{
++    uint8_t t[64];
++    uint32_t len = ota_rd32(h + 12), off, c = 0;
++    for (off = 0; off < len; off += sizeof t) {
++        const uint32_t n = len - off > sizeof t ? (uint32_t)sizeof t : len - off;
++        if (ldr_fread(s + 256u + off, t, n))
++            return 0;
++        c = ldr_crc32(c, t, n);
++    }
++    return c == ota_rd32(h + 16);
++}
++
++/* (OGS 2.3) before sector s of an island is written (cur: its 4 KiB as they are): a copy of object obj's that an
++ * older firmware saved there (it knows the A/B pair only), when it is the one that firmware reads — storage.c
++ * st_current: the valid copy with the higher seq, A on a tie, the other when its payload fails — goes to the pair's
++ * other sector, the object's home: erased, the payload, then the header (above both seqs), read back. Only then may s
++ * go. A power loss before that header is whole leaves the copy in s in charge, and the loader starts again; after
++ * it, the home's. 0: nothing to send, or sent; else s must stay as it is (the island is not written: the app does
++ * without it, and no save is lost). cur is used */
++static int ldr_home(uint32_t s, uint32_t obj, uint8_t *cur)
++{
++    uint8_t b[32];
++    const uint32_t home = s ^ 0x1000u;
++    uint32_t len, seq, off, hv;
++    if (!ldr_st_head(cur, obj) || ldr_crc32(0, cur + 256u, ota_rd32(cur + 12)) != ota_rd32(cur + 16))
++        return 0;                                        /* no copy of the object's in s */
++    if (ldr_fread(home, b, 32))
++        return -1;
++    hv = (uint32_t)ldr_st_head(b, obj);
++    seq = ota_rd32(cur + 8);
++    if (hv && (s & 0x1000u ? seq <= ota_rd32(b + 8) : seq < ota_rd32(b + 8)) && ldr_st_body(home, b))
++        return 0;                                        /* the home's copy is the one in charge */
++    if (hv && ota_rd32(b + 8) > seq)
++        seq = ota_rd32(b + 8);
++    len = ota_rd32(cur + 12);
++    if (ldr_erase(home))
++        return -1;
++    for (off = 0; off < len; off += 256u)
++        if (ldr_prog(home + 256u + off, cur + 256u + off, len - off > 256u ? 256u : len - off))
++            return -1;
++    ota_wr16(cur + 6, home >> 12 & 1u);                  /* slot: the copy, A or B */
++    ota_wr32(cur + 8, seq + 1u);
++    for (off = 20; off < 28u; off++)
++        cur[off] = 0xFFu;
++    ota_wr32(cur + 28, ldr_crc32(0, cur, 28));
++    if (ldr_prog(home, cur, 32) || ldr_fread(home, b, 32) || !ota_memeq(cur, b, 32) || !ldr_st_body(home, b))
++        return -1;
++    return 0;
++}
++
++/* (OGS 2.3) the package's islands pack (type LDR_ISL_TYPE): x[0] its offset, x[1] its length (whole islands, 8 KiB
++ * each, LDR_ISL_N at most), x[3] the UFW entry's CRC16 of it; 0 if there is none (or not such a one) */
++static int ldr_isl_entry(const uint8_t *hdr, uint32_t *x)
++{
++    uint32_t i;
++    for (i = 0; i < ota_rd16(hdr + 8); i++) {
++        const uint8_t *e = hdr + 0x40 + i * 0x50u;
++        if (ota_rd16(e) == LDR_ISL_TYPE) {
++            x[0] = ota_rd32(e + 8);
++            x[1] = ota_rd32(e + 12);
++            x[3] = ota_rd16(e + 4);
++            return x[0] && x[1] && !(x[1] & 0x1FFFu) && x[1] <= LDR_ISL_N * 0x2000u;
++        }
++    }
++    return 0;
++}
++
++/* 3d. (OGS 2.3) the islands from the package (x: ldr_isl_entry's), piece k of the pack to island k. The loader keeps
++ * no record there: the app checks each island's sum against its own. Kept when the flash's CRC16 over them, in the
++ * pack's order, is the entry's (an update that keeps them reads nothing from the host). Else sector by sector: one
++ * that is the package's already stays; before another is written, a saved object's copy in it goes home (ldr_home).
++ * A sector of the package's that starts as a saved object's copy does, or reads as an update record at +0xF00, a
++ * copy that could not be sent home, a write that fails, a host that stops: it ends there. done, total: the bar */
++static void ldr_isl(const uint32_t *x, uint8_t *sec, uint8_t *cur, uint32_t done, uint32_t total)
++{
++    uint32_t k, c = 0;
++    for (k = 0; k < x[1]; k += 0x1000u) {
++        if (ldr_fread(LDR_ISL[k >> 13].at + (k & 0x1000u), cur, 0x1000u))
++            return;
++        c = ota_crc16(cur, 0x1000u, c);
++    }
++    if (c == x[3])
++        return;                                          /* the package's already */
++    for (k = 0; k < x[1]; k += 0x1000u) {
++        const uint32_t s = LDR_ISL[k >> 13].at + (k & 0x1000u);
++        if (ldr_pkg(x[0] + k, sec) || ota_rd32(sec) == LDR_ST_MAGIC || ldr_is_record(sec + 0xF00u) ||
++            ldr_fread(s, cur, 0x1000u))
++            return;
++        if (!ota_memeq(sec, cur, 0x1000u) &&
++            (ldr_home(s, LDR_ISL[k >> 13].obj[k >> 12 & 1u], cur) || ldr_write_sector(s, sec, cur, 0)))
++            return;
++        ldr_progress(done += 0x1000u, total);
++    }
++}
++
+ static int ldr_session(void)
+ {
+     static uint8_t hdr[0x400], sec[0x1000], cur[0x1000];
+     static uint16_t sc[LDR_NSEC];
+-    uint32_t i, k, fl_off, fl_size, ota_off, ota_len, key, s, want = ~0u, done = 0;   /* (no CRC16: no flash.bin entry) */
++    uint32_t i, k, fl_off, fl_size, ota_off, ota_len, key, s, want = ~0u, done = 0, total, x[4];   /* (no CRC16: no
++                                                          * flash.bin entry) */
+     int rc;
+     /* 1. UFW header + entry list (ota.c; it leaves the entries decoded in hdr) */
+     if ((rc = ota_ufw(hdr, &fl_off, &fl_size, &ota_off, &ota_len)) != 0)
+@@ -129,8 +382,9 @@ static int ldr_session(void)
+     ldr_sfc(sec, 32, 0, key);
+     if (ota_crc16(sec + 2, 30, 0) != ota_rd16(sec))
+         return -6;                                       /* package for another chip key */
++    total = fl_size + (LDR_APP_HI - LDR_APP_LO) + ldr_xres_bytes(hdr) + (ldr_isl_entry(hdr, x) ? x[1] : 0u);
+     /* 2b. the whole package first: nothing is erased for a damaged one */
+-    if ((rc = ldr_check(fl_off, fl_size, want, sc, sec)) != 0)
++    if ((rc = ldr_check(fl_off, fl_size, want, sc, sec, total)) != 0)
+         return rc;
+     /* 3. app area, sector by sector */
+     for (s = LDR_APP_LO; s < LDR_APP_HI; s += 0x1000u) {
+@@ -146,24 +400,20 @@ static int ldr_session(void)
+         }
+         if (ldr_fread(s, cur, 0x1000u))
+             return -8;
+-        if (!ota_memeq(sec, cur, 0x1000u)) {
+-            uint32_t tries;
+-            for (tries = 0; tries < 2u; tries++) {
+-                if (ldr_erase(s))
+-                    return -9;
+-                for (k = 0; k < 0x1000u; k += 256u)
+-                    if (ldr_prog(s + k, sec + k, 256))
+-                        return -10;
+-                if (ldr_fread(s, cur, 0x1000u))
+-                    return -8;
+-                if (ota_memeq(sec, cur, 0x1000u))
+-                    break;
+-            }
+-            if (tries == 2u)
+-                return -11;                              /* verify failed twice */
+-        }
++        if (!ota_memeq(sec, cur, 0x1000u) && (rc = ldr_write_sector(s, sec, cur, 0)) != 0)
++            return rc;
+         done += 0x1000u;
+-        ldr_progress(fl_size + done, fl_size + (LDR_APP_HI - LDR_APP_LO));
++        ldr_progress(fl_size + done, total);
++    }
++    /* 3c. the package's extra regions, the app written already: never failing the install */
++    for (k = 0; ldr_xres_entry(hdr, k, x); k++) {
++        ldr_xres(x, sec, cur, fl_size + done, total);
++        ldr_progress(fl_size + (done += ldr_xres_len(x)), total);
++    }
++    /* 3d. (OGS 2.3) the islands, the same way */
++    if (ldr_isl_entry(hdr, x)) {
++        ldr_isl(x, sec, cur, fl_size + done, total);
++        ldr_progress(fl_size + (done += x[1]), total);
+     }
+     /* 4. finish: the host confirms, the record goes, the SPL boots the app */
+     for (i = 0; i < 4u; i++)
+diff --git a/loader/ldr_range.h b/loader/ldr_range.h
+new file mode 100644
+index 0000000..6b16d90
+--- /dev/null
++++ b/loader/ldr_range.h
+@@ -0,0 +1,9 @@
++/* (OGS 2.3) where the update loader may erase and write (loader.c, before fm1_flash.h; tools/ldr_host/ldr_xres_test.c,
++ * the loader's test on a computer, refuses the same writes as the FM-1): the app area and update records; never the
++ * head, nor Felucca's store [0x97000, 0xE0000) (user data, never a record: ldr_core.c), but for the fourteen sector pairs
++ * of the store that hold an island each (ldr_core.c LDR_ISL: the island, and the home of the object that gave it up).
++ * (opcja 1) 0x9C000-0x9FFFF and 0xDC000-0xDFFFF: islands 5 and 6 with their homes (without them the loader wrote
++ * islands 0-4 and stopped at 5: "THE INSTALL IS NOT COMPLETE", FM-1 2026-12-11) */
++#define FL_RANGE_OK(off, n) (FL_IN(off, n, 0x4000u, 0x97000u) || FL_IN(off, n, 0xE0000u, 0xFC000u) || \
++                             FL_IN(off, n, 0xC0000u, 0xC8000u) || FL_IN(off, n, 0xCE000u, 0xDA000u) || \
++                             FL_IN(off, n, 0x9C000u, 0xA0000u) || FL_IN(off, n, 0xDC000u, 0xE0000u))
 diff --git a/loader/ldr_screen.c b/loader/ldr_screen.c
 index 4bd77d6..e78b268 100644
 --- a/loader/ldr_screen.c
@@ -1088,3 +1938,204 @@ index 4bd77d6..e78b268 100644
      scr_fill(SCR_BAR_X, SCR_BAR_Y, SCR_BAR_W, SCR_BAR_H, SCR_TRACK);
      scr_cmd(0x29);                                  /* DISPON */
      scr_on = 1;
+diff --git a/loader/loader.c b/loader/loader.c
+index 763b7e5..40f2bd4 100644
+--- a/loader/loader.c
++++ b/loader/loader.c
+@@ -17,8 +17,9 @@
+ #include "fm1_time.h"
+ #include "fm1_sys.h"
+ /* the loader may write the app area and erase update records; never the head, nor Felucca's store
+- * [0x97000, 0xE0000) (user data, never a record: ldr_core.c) */
+-#define FL_RANGE_OK(off, n) (FL_IN(off, n, 0x4000u, 0x97000u) || FL_IN(off, n, 0xE0000u, 0xFC000u))
++ * [0x97000, 0xE0000) (user data, never a record: ldr_core.c); (OGS 2.3) but for the sector pairs of the store that
++ * hold an island each — ldr_range.h (the loader's test on a computer takes the same) */
++#include "ldr_range.h"
+ #include "fm1_flash.h"
+ #include "../chip/libc.c"
+ #include "../chip/usb.c"
+diff --git a/tests/cache_ram_test.c b/tests/cache_ram_test.c
+new file mode 100644
+index 0000000..86f1848
+--- /dev/null
++++ b/tests/cache_ram_test.c
+@@ -0,0 +1,179 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 Henri David */
++/* chip/fm1_cache_ram.h on a model of the corex2 cache registers, the tag RAM and the data ways: 2, 4 and 7 ways
++ * (the masks written, the tags invalid, CACHE_CON's bits 8-9 off while they change and back after, the memory zeroed,
++ * its bytes); 0 and 8 ways (nothing touched); and the failures, each put back as the boot loader left it with 0 bytes:
++ * a cache that never idles, masks that do not read back, a stuck bit in each way.
++ *
++ *   cc -std=c11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Ichip tests/cache_ram_test.c -o cache_ram_test
++ *   ./cache_ram_test */
++#include <stdio.h>
++#include <stdint.h>
++#include <string.h>
++
++/* ---- the model: the three registers, the tag RAM's three ranges, the eight data ways ---- */
++static uint32_t m_reg[3];                             /* CACHE_CON, DCACHE_WAY, ICACHE_WAY */
++static uint32_t m_tag0[0x4000 / 4], m_tag1[0x2200 / 4], m_tag2[0x200 / 4];
++static uint32_t m_way[8 * 4096 / 4];
++static uint32_t m_stray;                              /* (any other address: counted) */
++static unsigned m_strays;
++static int m_drop_masks;                              /* the masks do not take */
++static uint32_t m_stuck_at, m_stuck_bit;              /* a stuck-at-0 bit of the data ways (0: none) */
++static uint32_t m_con_at_set;                         /* CACHE_CON as the masks were written */
++
++static volatile uint32_t *m_map(uint32_t a)
++{
++    if (a >= 0x01EEE008u && a < 0x01EEE014u)
++        return &m_reg[(a - 0x01EEE008u) / 4u];
++    if (a >= 0x01F00000u && a < 0x01F04000u)
++        return &m_tag0[(a - 0x01F00000u) / 4u];
++    if (a >= 0x01F08000u && a < 0x01F0A200u)
++        return &m_tag1[(a - 0x01F08000u) / 4u];
++    if (a >= 0x01F0B000u && a < 0x01F0B200u)
++        return &m_tag2[(a - 0x01F0B000u) / 4u];
++    if (a >= 0x01F28000u && a < 0x01F30000u)
++        return &m_way[(a - 0x01F28000u) / 4u];
++    m_strays++;
++    return &m_stray;
++}
++static uint32_t m_read(volatile uint32_t *p)
++{
++    uint32_t v = *p;
++    if (m_stuck_at && p == m_map(m_stuck_at))
++        v &= ~m_stuck_bit;
++    return v;
++}
++static void m_set_done(void)
++{
++    m_con_at_set = m_reg[0];
++    if (m_drop_masks) {                               /* (once: the masks put back after take) */
++        m_drop_masks = 0;
++        m_reg[1] = m_reg[2] = 0xFFFFFFFFu;
++    }
++}
++#define FM1_CR_P(a) m_map((uint32_t)(a))
++#define FM1_CR_RD(p) m_read(p)
++#define FM1_CR_SET_DONE() m_set_done()
++#define FM1_CR_RAMFN __attribute__((noinline))
++#include "../chip/fm1_cache_ram.h"
++
++static int fails;
++static void check(int ok, const char *what)
++{
++    printf("cache ram: %-84s %s\n", what, ok ? "ok" : "FAIL");
++    fails += !ok;
++}
++
++#define BOOT_CON 0x00004100u                          /* idle, the cache on (bit 9 off: no SDRAM) */
++#define BOOT_DWAY 0x00FFFFFFu                         /* every way a cache (the boot loader's) */
++#define BOOT_IWAY 0x0000FFFFu
++static void boot(void)
++{
++    memset(&fm1_cr, 0, sizeof fm1_cr);
++    m_reg[0] = BOOT_CON;
++    m_reg[1] = BOOT_DWAY;
++    m_reg[2] = BOOT_IWAY;
++    memset(m_tag0, 0xA5, sizeof m_tag0);
++    memset(m_tag1, 0xA5, sizeof m_tag1);
++    memset(m_tag2, 0xA5, sizeof m_tag2);
++    memset(m_way, 0x5A, sizeof m_way);
++    m_drop_masks = 0;
++    m_stuck_at = m_stuck_bit = 0;
++    m_con_at_set = 0;
++    m_strays = 0;
++}
++static int all(const uint32_t *p, size_t n, uint32_t v)
++{
++    size_t i;
++    for (i = 0; i < n; i++)
++        if (p[i] != v)
++            return 0;
++    return 1;
++}
++static int put_back(void)                             /* the boot loader's masks and CACHE_CON again */
++{
++    return m_reg[0] == BOOT_CON && m_reg[1] == BOOT_DWAY && m_reg[2] == BOOT_IWAY;
++}
++
++static void t_ways(uint32_t n)
++{
++    char what[96];
++    uint32_t keep = (0xFFu << n) & 0xFFu;
++    boot();
++    fm1_cache_ram_init(n);
++    snprintf(what, sizeof what, "%u ways: ready, %u bytes from 0x01F28000", (unsigned)n, (unsigned)(n * 4096u));
++    check(fm1_cr.status == FM1_CR_OK && fm1_cache_ram_bytes() == n * 4096u && fm1_cr.bad_at == 0u, what);
++    snprintf(what, sizeof what, "%u ways: DCACHE_WAY %06X in its three masks, ICACHE_WAY all kept", (unsigned)n,
++             (unsigned)(keep | keep << 8 | keep << 16));
++    check(m_reg[1] == (keep | keep << 8 | keep << 16) && m_reg[2] == 0xFFFFu && fm1_cr.dway == m_reg[1] &&
++          fm1_cr.iway == m_reg[2], what);
++    check(fm1_cr.con == BOOT_CON && fm1_cr.dway0 == BOOT_DWAY && fm1_cr.iway0 == BOOT_IWAY,
++          "the registers as the boot loader left them kept");
++    check((m_con_at_set & 0x300u) == 0u && m_reg[0] == BOOT_CON, "CACHE_CON's bits 8-9 off while the masks change, back after");
++    check(all(m_tag0, sizeof m_tag0 / 4, 0) && all(m_tag1, sizeof m_tag1 / 4, 0) && all(m_tag2, sizeof m_tag2 / 4, 0),
++          "every tag invalid");
++    check(all(m_way, n * 1024u, 0), "the ways used as RAM zeroed after the test");
++    check(all(m_way + n * 1024u, (8u - n) * 1024u, 0x5A5A5A5Au), "the ways kept as a cache untouched");
++    check(m_strays == 0u, "no access outside the registers, the tags and the ways");
++}
++
++static void t_off(uint32_t n)
++{
++    char what[96];
++    boot();
++    fm1_cache_ram_init(n);
++    snprintf(what, sizeof what, "%u ways: off, 0 bytes, nothing touched", (unsigned)n);
++    check(fm1_cr.status == FM1_CR_OFF && fm1_cache_ram_bytes() == 0u && put_back() &&
++          all(m_tag0, sizeof m_tag0 / 4, 0xA5A5A5A5u) && all(m_way, sizeof m_way / 4, 0x5A5A5A5Au) && m_strays == 0u,
++          what);
++}
++
++static void t_busy(void)
++{
++    boot();
++    m_reg[0] = BOOT_CON & ~0x4000u;                   /* (never idle) */
++    fm1_cache_ram_init(2);
++    check(fm1_cr.status == FM1_CR_BUSY && fm1_cache_ram_bytes() == 0u && m_reg[1] == BOOT_DWAY &&
++          m_reg[2] == BOOT_IWAY && all(m_tag0, sizeof m_tag0 / 4, 0xA5A5A5A5u),
++          "a cache that never idles: nothing changed, 0 bytes");
++}
++
++static void t_reg(void)
++{
++    boot();
++    m_drop_masks = 1;
++    fm1_cache_ram_init(2);
++    check(fm1_cr.status == FM1_CR_REG && fm1_cache_ram_bytes() == 0u, "masks that do not read back: refused, 0 bytes");
++    check(fm1_cr.dway == 0xFFFFFFFFu, ".. what was read back kept for the readout");
++}
++
++static void t_bad(uint32_t n, uint32_t way, uint32_t bit)
++{
++    char what[96];
++    boot();
++    m_stuck_at = 0x01F28000u + way * 4096u + 0x7F0u;
++    m_stuck_bit = 1u << bit;
++    fm1_cache_ram_init(n);
++    snprintf(what, sizeof what, "%u ways, bit %u stuck in way %u: the test fails at it, put back, 0 bytes", (unsigned)n,
++             (unsigned)bit, (unsigned)way);
++    check(fm1_cr.status == FM1_CR_BAD && fm1_cr.bad_at == m_stuck_at && fm1_cache_ram_bytes() == 0u && put_back(), what);
++}
++
++int main(void)
++{
++    uint32_t n, w;
++    t_ways(2);
++    t_ways(4);
++    t_ways(7);
++    t_off(0);
++    t_off(8);
++    t_busy();
++    t_reg();
++    check(put_back(), ".. and the boot loader's masks back");
++    for (n = 2; n <= 7u; n += n == 2u ? 2u : 3u)
++        for (w = 0; w < n; w++)
++            t_bad(n, w, (w * 7u + n) % 32u);
++    t_bad(7, 6, 31);
++    printf("cache ram: %d failed\n", fails);
++    return fails != 0;
++}

@@ -1,8 +1,12 @@
 # OG Synth
 
-Własny firmware do M-VAVE FM-1 do sound designu: 18 silników (analogowe MINI, SVF, VCO, DCO, ALPHA, LPG; cyfrowe FM6,
-PHASE, WAVE, 8BIT, PHYS, FORMANT, SAMPLE; perkusja MORPH, 88, 99, LN, DUAL), efekty, sekwencer i arpeggiator, tryb MULTI (4 ścieżki naraz).
+Własny firmware do M-VAVE FM-1 do sound designu: 20 silników (analogowe MINI, SVF, VCO, DCO, ALPHA, LPG, 88BASS; cyfrowe FM6,
+PHASE, WAVE, VECTOR, 8BIT, PHYS, FORMANT, SAMPLE; perkusja MORPH, 88, 99, LN, DUAL), efekty, sekwencer i arpeggiator, tryb MULTI (4 ścieżki naraz).
 Import brzmień DX7 i Casio CZ. [Instrukcja](manual/).
+
+Nowości w 3.0 „Twenty”: PERFORM 2 (25 przejść dla całego miksu), ulubione presety, wibrato na pojedynczej nucie, wybór bufora audio,
+nowe tryby DELAY i REVERB, dokładniejszy EQ, REVERB i DELAY obok siebie w MULTI, czystsze przestery DRIVE HQ i SATURATION HQ
+oraz czystsze brzmienie silników.
 
 Wersja {{VERSION}}. Instalujesz na własną odpowiedzialność; instalator potrafi też przywrócić firmware M-VAVE.
 

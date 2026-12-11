@@ -7,10 +7,17 @@ id_old = ["FM-1_11"]           # 1.6.2 and older (fm1-base template default): ba
 usb_manufacturer = "Mike Johnson Beats"
 usb_product = "OG Synth"
 ir_pass = "../tools/size_fns.py"   # (2.0) minsize na kodzie zimnym (tools/size_fns.txt; docs/funkcje/pamiec.md)
-o2 = ["ogs_moog_dsp.c", "ogs_dx7_dsp.c", "ogs_fx.c", "ogs_wt_dsp.c", "ogs_pd_dsp.c", "ogs_va_dsp.c", "ogs_bit_dsp.c", "ogs_west_dsp.c", "ogs_morph_dsp.c", "ogs_dm_dsp.c", "ogs_dual_dsp.c", "ogs_phys_dsp.c", "ogs_formant_dsp.c", "ogs_smp_dsp.c", "ogs_mat_dsp.c"]   # DSP na -O2 (reszta -Os): DX7, efekty, WAVE, PHASE, analog (VCO), BIT, WEST, MORPH, 88 / 99, DUAL, PHYS, FORMANT, SAMPLE
+hot_order = "hot_order.txt"   # (2.3, plan wydajności E3) gorący kod dźwięku na początku .text w stałej kolejności (tools/hot_list.py, tools/hot_check.py); fm1-base (od 2026-12-08 w patches/fm1-base.patch): tools/build.py OUT/hot.ld, device/app.ld INCLUDE hot.ld po crt0
+o2 = ["ogs_moog_dsp.c", "ogs_dx7_dsp.c", "ogs_fx.c", "ogs_wt_dsp.c", "ogs_pd_dsp.c", "ogs_va_dsp.c", "ogs_bit_dsp.c", "ogs_west_dsp.c", "ogs_morph_dsp.c", "ogs_dm_dsp.c", "ogs_dual_dsp.c", "ogs_phys_dsp.c", "ogs_formant_dsp.c", "ogs_smp_dsp.c", "ogs_b8_dsp.c", "ogs_vec_dsp.c", "ogs_mat_dsp.c"]   # DSP na -O2 (reszta -Os): DX7, efekty, WAVE, PHASE, analog (VCO), BIT, WEST, MORPH, 88 / 99, DUAL, PHYS, FORMANT, SAMPLE
 o2_cflags = ["-DOGS_O2=1"]   # (2.2.0) pliki DSP: bez tablic opisów parametrów (ogs_engine.h PDTAB tylko w unity)
+unity_cflags = ["-mllvm", "-global-merge-ignore-single-use=false", "-mllvm", "-tail-merge-size=2"]   # (2.3, miejsce S3) tylko kod unity
+                             # (zimny + app_render; pliki o2 bez zmian): zmienne używane raz też w grupach GlobalMerge, krótsze wspólne
+                             # końcówki — CI 47979264688: obraz -1 720 B, wyspy -419 B, kod w RAM -16 B; pomiar mocy na FM1: docs/funkcje/pamiec.md
 words = "words.tsv"
-gen = ["../tools/gen_altfont.py {gen}"]   # (2.0) czcionki nazw: KNEWAVE, SEDGWICK (ogs_altfont.h)
+gen = ["../tools/gen_altfont.py {gen}"]   # (2.0) czcionki nazw: KNEWAVE, SEDGWICK (ogs_altfont.h; (2.3) tablice: ogs_altfont.bin)
+extras = ["{gen}/ogs_altfont.bin@0xE5000"]   # (2.3, miejsce M2) region w paczce: loader wgrywa go po programie (docs/funkcje/pamiec.md)
+resources = ["pz"]             # (2.3, miejsce M3) zasoby tylko do odczytu na wyspach (5 x 8 KiB w obszarze zapisu obiektów; kolejność =
+                               # RES_* w ogs_app_05.c): "pz" = presety fabryczne i zestawy (strumienie ogs_pz.h); dalsze: pliki
 ble = false                    # Bluetooth MIDI (--no-ble builds without it)
 ble_central = false            # and the FM-1 connects to Bluetooth MIDI devices too
 usb_audio_in = false           # OG Synth: bez USB audio — FM1 nie pojawia się w urządzeniach audio Windows, samo MIDI

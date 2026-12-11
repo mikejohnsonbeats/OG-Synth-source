@@ -1,8 +1,8 @@
 diff --git a/device/app.ld b/device/app.ld
-index 26a98b4..3e188a7 100644
+index 26a98b4..5a1399c 100644
 --- a/device/app.ld
 +++ b/device/app.ld
-@@ -3,19 +3,22 @@
+@@ -3,43 +3,80 @@
   * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
  /* Felucca memory map.
   * Code + constants execute in place from XIP (app.bin offset 0 = 0x02000120).
@@ -29,9 +29,30 @@ index 26a98b4..3e188a7 100644
 +    RAM    (rwx) : ORIGIN = 0x01C09000, LENGTH = 96K      /* (OGS 2.2.0) was 0x01C08000 */
 +    POOL   (rw)  : ORIGIN = 0x01C21000, LENGTH = 0x53000  /* (OGS 2.2.0) was 0x01C20000, 0x54000: up to _guard0 as before */
      NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
++    /* (OGS 2.3, miejsce M4) the islands of an app's store (fm1.toml resources; flash 0xC1000, 0xC5000, 0xCF000, 0xD3000,
++     * 0xD7000, (opcja 1) 0x9D000, 0xDD000, 8 KiB each: the update loader's LDR_ISL, tools/fm1pkg_make.py ISL_AT) as the CPU reads them, through the
++     * unencrypted XIP window (bsp chip/fm1_xip.h: 0x02000000 + offset - 0x4000). Code and constants an app's build sends
++     * there by section name (.isleK.*: an ir_pass); tools/build.py cuts them out of the link into the islands' pack */
++    ISLE0  (rx)  : ORIGIN = 0x020BD000, LENGTH = 0x2000
++    ISLE1  (rx)  : ORIGIN = 0x020C1000, LENGTH = 0x2000
++    ISLE2  (rx)  : ORIGIN = 0x020CB000, LENGTH = 0x2000
++    ISLE3  (rx)  : ORIGIN = 0x020CF000, LENGTH = 0x2000
++    ISLE4  (rx)  : ORIGIN = 0x020D3000, LENGTH = 0x2000
++    ISLE5  (rx)  : ORIGIN = 0x02099000, LENGTH = 0x2000
++    ISLE6  (rx)  : ORIGIN = 0x020D9000, LENGTH = 0x2000
  }
  SECTIONS
-@@ -24,22 +27,34 @@ SECTIONS
+ {
++    /* (OGS 2.3, miejsce M4) the islands first: a section is taken by the first statement that matches it, and the
++     * patterns below end in wildcards (.*_data, .*_const, .*_bss: a function named x_data would go to RAM) */
++    .isle0 : { _isle0_start = .; *(.isle0.*) _isle0_end = .; } > ISLE0
++    .isle1 : { _isle1_start = .; *(.isle1.*) _isle1_end = .; } > ISLE1
++    .isle2 : { _isle2_start = .; *(.isle2.*) _isle2_end = .; } > ISLE2
++    .isle3 : { _isle3_start = .; *(.isle3.*) _isle3_end = .; } > ISLE3
++    .isle4 : { _isle4_start = .; *(.isle4.*) _isle4_end = .; } > ISLE4
++    .isle5 : { _isle5_start = .; *(.isle5.*) _isle5_end = .; } > ISLE5
++    .isle6 : { _isle6_start = .; *(.isle6.*) _isle6_end = .; } > ISLE6
+     /* JieLi's BT code and constants run from XIP, as in their SDK (sdk_ld_sfc.c); .volatile_ram_code
       * and the radio trim (*.rf_trim, CONFIG_RF_TRIM_CODE_AT_RAM in their demos) run from RAM: the trim
       * draws ~500 ms of high current, and fetching from the flash meanwhile corrupts what is read
       * (the crashes 0.7 s into every BT start, fm1-ble notes/03-05) */
@@ -39,7 +60,9 @@ index 26a98b4..3e188a7 100644
 +    /* (OGS 2.2.0) _ogs_str0: the strings first among the constants — an app's 16-bit offsets from here (OGS: names of parameter
 +     * descriptors, tools/build.py pdtab); .pdtab: tables the build fills after the link from .pdsrc (not in the image) —
 +     * (OGS 2.2.0, miejsce) no longer here: in NOINIT's free RAM, below */
-+    .text : { KEEP(*(.text.crt0)) *(.text*) _ogs_str0 = .; *(.rodata.str1.1) *(.rodata*)
++    /* (OGS 2.3, plan wydajności E3) hot.ld (tools/build.py, from the app's hot_order): the sound's hot code in one piece, in a fixed
++     * order, right after crt0 — what the UI adds no longer moves it (one *(.text.NAME) a line between _hot0 and _hot1) */
++    .text : { KEEP(*(.text.crt0)) INCLUDE hot.ld *(.text*) _ogs_str0 = .; *(.rodata.str1.1) *(.rodata*)
                *(.bt_stack_code .ble_sm_code .hci_controller_code .ble_hci_code .ble_att_code .ble_db_code
                  .classic_lmp_code .link_bulk_code .classic_rf_code .lmp_irq_code .ble_gatt_code .ble_ll_code
                  .ble_rf_code .bt_rf_code .hci_interface_code .vendor_manager_code .device_manager_code)
@@ -70,8 +93,21 @@ index 26a98b4..3e188a7 100644
      _guard0 = 0x01C74000; _ustack_lo = 0x01C74100; _ustack_top = 0x01C7A000;
      _guard1 = 0x01C7A000; _sstack_lo = 0x01C7A100; _sstack_top = 0x01C7C000;
      /DISCARD/ : { *(.comment) *(.note*) }
+diff --git a/device/app_wifi.ld b/device/app_wifi.ld
+index 47d650f..b36a5cf 100644
+--- a/device/app_wifi.ld
++++ b/device/app_wifi.ld
+@@ -26,7 +26,7 @@ SECTIONS
+      * and the radio trim (*.rf_trim, CONFIG_RF_TRIM_CODE_AT_RAM in their demos) run from RAM: the trim
+      * draws ~500 ms of high current, and fetching from the flash meanwhile corrupts what is read
+      * (the crashes 0.7 s into every BT start, fm1-ble notes/03-05) */
+-    .text : { KEEP(*(.text.crt0)) *(.text*) *(.rodata*)
++    .text : { KEEP(*(.text.crt0)) INCLUDE hot.ld *(.text*) *(.rodata*)   /* (OGS 2.3, E3) as in app.ld */
+               *(.bt_stack_code .ble_sm_code .hci_controller_code .ble_hci_code .ble_att_code .ble_db_code
+                 .classic_lmp_code .link_bulk_code .classic_rf_code .lmp_irq_code .ble_gatt_code .ble_ll_code
+                 .ble_rf_code .bt_rf_code .hci_interface_code .vendor_manager_code .device_manager_code)
 diff --git a/device/backup.c b/device/backup.c
-index 79fa057..d93a20b 100644
+index 79fa057..8970592 100644
 --- a/device/backup.c
 +++ b/device/backup.c
 @@ -99,19 +99,7 @@ static void bu_wr16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t
@@ -95,7 +131,15 @@ index 79fa057..d93a20b 100644
  
  /* ------------------------------------------------------------- backup --- */
  enum { BU_S_HEAD, BU_S_REC, BU_S_BODY, BU_S_TAIL, BU_S_END };
-@@ -396,13 +384,13 @@ static int rs_commit(void)
+@@ -260,6 +248,7 @@ static void bu_step(void)
+ }
+ 
+ /* ------------------------------------------------------------ restore --- */
++#ifndef APP_STORE_HOME
+ typedef struct {
+     uint16_t obj, copy;
+     uint32_t seq, len, crc;
+@@ -396,13 +385,13 @@ static int rs_commit(void)
  static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
  {
      uint8_t hd[BU_HEAD];
@@ -111,7 +155,7 @@ index 79fa057..d93a20b 100644
          rc = RS_E_SIZE;
          goto out;
      }
-@@ -410,8 +398,11 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
+@@ -410,8 +399,11 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
          rc = RS_E_FETCH;
          goto out;
      }
@@ -125,7 +169,7 @@ index 79fa057..d93a20b 100644
          rc = RS_E_HEAD;
          goto out;
      }
-@@ -423,6 +414,14 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
+@@ -423,6 +415,14 @@ static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
      for (i = 0; i < BU_NOBJ; i++) {
          rs_ent_t *e = &rs_rec.e[i];
          uint8_t r[BU_REC];
@@ -140,6 +184,196 @@ index 79fa057..d93a20b 100644
          if (rs_fetch(pos, r, BU_REC)) {
              rc = RS_E_FETCH;
              goto out;
+@@ -491,3 +491,189 @@ out:
+         *begun_out = begun;
+     return rc;
+ }
++#else
++/* OGS (2.3): the restore with homes and spares (storage.c APP_STORE_HOME). An object keeps one sector of its own
++ * for good (the other halves of the pairs hold the app's resources), so there is nowhere to stage a second set next
++ * to the current one. The image is gone over twice instead:
++ *   1. the first pass fetches and checks everything, as ever (the head, each record, each payload's CRC-32, the
++ *      image's CRC-32 and its length) and writes nothing; each object's length and CRC-32 are noted (rs_seen);
++ *   2. the question on the screen, as ever;
++ *   3. yes: the second pass fetches each object again, takes it only if it is the one the first pass checked, and
++ *      saves it as any save (st_save: the object's last copy stays in charge until the new one is whole and read
++ *      back), unless the flash holds exactly that already. Before the first save a mark is written (RS_MARK, at
++ *      RS_REC); after the last, every object goes home (st_tidy) and the mark is erased.
++ * Until the first object is saved nothing has changed (the codes as ever). From there on a cut cable, a silent host
++ * or a power loss leaves the first objects the backup's and the rest as they were, each of them whole: RS_E_PART;
++ * the mark stays and rs_torn says so (plat_restore_torn: the app tells at each start) until a restore runs to its
++ * end, an update is staged (the mark is in its staging area) or everything is wiped. The host keeps a backup of
++ * what was there before it asks for a restore. */
++#define RS_MARK 0x32534C50u                           /* "PLS2" */
++enum { RS_E_PART = RS_E_COMMIT + 1 };                 /* 13: cut short while it saved, the set is mixed */
++static struct {
++    uint32_t crc;
++    uint16_t len;
++} rs_seen[BU_NOBJ];
++static uint8_t rs_torn;                               /* a restore was cut short while it saved: the set is mixed */
++
++static int rs_mark_put(void)                          /* the mark is there (it stood, or written and read back): 0 */
++{
++    uint32_t m[2] = {RS_MARK, ~RS_MARK}, b[2];
++    if (!rs_rec_read(0, b, sizeof b) && b[0] == m[0] && b[1] == m[1])
++        return 0;                                     /* (an earlier restore was cut short: never without it) */
++    return rs_rec_erase() || rs_rec_prog(0, m, sizeof m) || rs_rec_read(0, b, sizeof b) || b[0] != m[0] ||
++           b[1] != m[1];
++}
++
++/* boot: 1, a restore was cut short while it saved (rs_torn); 0, none. A mark half written (nothing was saved yet)
++ * or half erased (everything was): gone. A commit record of the restore above (an older firmware's, cut short by a
++ * power loss; this firmware then installed in the chip's update mode): not ours to finish, and its copies must not
++ * be committed later over newer saves: our mark instead */
++static int rs_boot(void)
++{
++    uint32_t m[2];
++    if (rs_rec_read(0, m, sizeof m))
++        return -1;
++    rs_torn = (uint8_t)(m[0] == RS_REC_MAGIC || (m[0] == RS_MARK && m[1] == ~RS_MARK));
++    if (m[0] == RS_REC_MAGIC)
++        rs_mark_put();
++    else if (!rs_torn && (m[0] & m[1]) != 0xFFFFFFFFu)
++        rs_rec_erase();
++    return rs_torn;
++}
++
++/* record i of the image, at *pos: its payload into bu_buf, *n its length, *pc its CRC-32 (the payload checked
++ * against it); *c the image's CRC-32 so far. An object the backup does not have (i >= nin: an older app's, the
++ * list only grows at its end): empty, as a factory reset of it would leave it. 0 or RS_E_* */
++static int rs_get(uint32_t i, uint32_t nin, uint32_t len, uint32_t *pos, uint32_t *c, uint32_t *n, uint32_t *pc)
++{
++    uint8_t r[BU_REC];
++    uint32_t k;
++    *n = *pc = 0;                                     /* (the CRC-32 of nothing) */
++    if (i >= nin)
++        return 0;
++    if (rs_fetch(*pos, r, BU_REC))
++        return RS_E_FETCH;
++    *c = bu_crc(*c, r, BU_REC);
++    *pos += BU_REC;
++    *n = bu_rd16(r + 2);
++    *pc = bu_rd32(r + 4);
++    if (bu_rd16(r) != bu_obj(i) || *n > ST_PAYLOAD_MAX || *pos + *n + 4u > len)
++        return RS_E_OBJ;
++    for (k = 0; k < *n; k += 512u)
++        if (rs_fetch(*pos + k, bu_buf + k, *n - k > 512u ? 512u : *n - k))
++            return RS_E_FETCH;
++    *c = bu_crc(*c, bu_buf, *n);
++    *pos += *n;
++    return bu_crc(0, bu_buf, *n) != *pc ? RS_E_CRC : 0;
++}
++
++/* the host's restore request: the image of len bytes, CRC-32 crc. Returns 0 (restored) or RS_E_*; the host is told
++ * either way (rs_note); *begun: the screen was taken (a backup was coming) */
++static int restore_rx(uint32_t len, uint32_t crc, int *begun_out)
++{
++    uint8_t hd[BU_HEAD], t[4];
++    uint32_t c, pos, i, nin, n, pc, pass, saved = 0, marked = 0;
++    int rc = 0, begun = 0;
++    if (rs_playing()) {
++        rc = RS_E_PLAYING;
++        goto out;
++    }
++    if (len < BU_HEAD + 4u || len > BU_MAXIMG) {
++        rc = RS_E_SIZE;
++        goto out;
++    }
++    if (rs_fetch(0, hd, BU_HEAD)) {
++        rc = RS_E_FETCH;
++        goto out;
++    }
++    nin = bu_rd16(hd + 6);
++    if (bu_rd32(hd) != BU_MAGIC || bu_rd16(hd + 4) != BU_VERSION || nin > BU_NOBJ || nin == 0u ||
++        bu_rd32(hd + 12) != bu_crc(0, hd, 12) || len < BU_HEAD + nin * BU_REC + 4u) {
++        rc = RS_E_HEAD;
++        goto out;
++    }
++    rs_begin();
++    begun = 1;
++    rs_show(0);
++    for (pass = 0; pass < 2u; pass++) {
++        c = bu_crc(0, hd, BU_HEAD);
++        pos = BU_HEAD;
++        for (i = 0; i < BU_NOBJ; i++) {
++            if ((rc = rs_get(i, nin, len, &pos, &c, &n, &pc)) != 0)
++                goto out;
++            if (!pass) {
++                rs_seen[i].len = (uint16_t)n;
++                rs_seen[i].crc = pc;
++            } else {
++                st_hdr_t h;
++                if (n != rs_seen[i].len || pc != rs_seen[i].crc) {
++                    rc = RS_E_TOTAL;                  /* not the image the first pass checked */
++                    goto out;
++                }
++                if (st_current(bu_obj(i), &h) < 0 ? n != 0u : h.len != n || memcmp(st_buf, bu_buf, n)) {
++                    if (!marked && rs_mark_put()) {
++                        rc = RS_E_PROG;
++                        goto out;
++                    }
++                    marked = 1;
++                    if (st_save(bu_obj(i), bu_buf, n)) {
++                        rc = RS_E_PROG;
++                        goto out;
++                    }
++                    saved = 1;
++                }
++            }
++            rs_show(pass * 50u + (i + 1u) * 45u / BU_NOBJ);
++        }
++        if (pass)
++            break;
++        if (rs_fetch(pos, t, 4)) {
++            rc = RS_E_FETCH;
++            goto out;
++        }
++        if (bu_rd32(t) != c || pos + 4u != len || bu_crc(c, t, 4) != crc) {
++            rc = RS_E_TOTAL;
++            goto out;
++        }
++        if (rs_playing()) {                           /* (started meanwhile: MIDI start) */
++            rc = RS_E_PLAYING;
++            goto out;
++        }
++        rs_note(RS_ASK_ADDR);                         /* the host: "confirm on the FM-1" */
++        if (!rs_ask()) {
++            rc = RS_E_NO;
++            goto out;
++        }
++        if (rs_playing()) {
++            rc = RS_E_PLAYING;
++            goto out;
++        }
++        rs_show(50);
++    }
++    while (st_tidy() > 0)                             /* every object home: the spares free, and an older firmware */
++        rs_show(95);                                  /* finds the whole set (rs_show: the watchdog fed) */
++    if (marked || rs_torn)
++        rs_rec_erase();
++    rs_torn = 0;
++    rs_reload();
++    rs_show(100);
++out:
++    if (rc && saved) {                                /* part of the objects are the backup's now */
++        rc = RS_E_PART;
++        rs_torn = 1;
++        rs_reload();
++    } else if (rc && marked && !rs_torn)
++        rs_rec_erase();                               /* (the mark alone: nothing was saved after it) */
++    rs_note(rc ? RS_FAIL_ADDR | (uint32_t)rc : RS_OK_ADDR);
++    if (begun_out)
++        *begun_out = begun;
++    return rc;
++}
++int plat_restore_torn(void) { return rs_torn; }
++void plat_restore_forget(void)
++{
++    if (rs_torn)
++        rs_rec_erase();
++    rs_torn = 0;
++}
++#endif
 diff --git a/device/cpu2.c b/device/cpu2.c
 index 5ac34bb..c952430 100644
 --- a/device/cpu2.c
@@ -424,10 +658,10 @@ index b82c594..24c92f6 100644
      lcd_window(x, y, x + w - 1u, y + h - 1u);
      lcd_data(px, w * h * 2u);
 diff --git a/device/main_fm1.c b/device/main_fm1.c
-index dd7cde2..4b36402 100644
+index dd7cde2..dd26009 100644
 --- a/device/main_fm1.c
 +++ b/device/main_fm1.c
-@@ -6,6 +6,13 @@
+@@ -6,13 +6,26 @@
   * 10 kHz), audio (ALNK0), USB; then the main loop: UI at ~60 frames/s, input polled in between. */
  extern uint32_t _data_start[], _data_end[], _data_load[], _bss_start[], _bss_end[];
  extern uint32_t _pool_start[], _pool_end[], _rt_start[], _rt_end[], _rt_load[];
@@ -435,13 +669,123 @@ index dd7cde2..4b36402 100644
 +extern uint32_t _pdtab0[], _pdtab1[], _ramro1[];   /* (OGS 2.2.0, miejsce) .pdtab / .ramro in NOINIT (app.ld), unpacked at boot */
 +#define RT_CRC32 st_crc32c                          /* (OGS 2.2.0) its checks with storage.c's table CRC (smaller, faster) */
 +#include "rt_lz.h"                                  /* (OGS 2.1.0) .ram_text packed in the image (tools/build.py rt_lz) */
-+static uint32_t rt_bad;                             /* (OGS 2.1.0) the unpacked RAM code differs from the build's from this KiB
++static uint32_t rt_bad;                             /* (OGS 2.1.0) the unpacked RAM code differs from the build's from this 8 KiB block
 +                                                     * on (1..): safe mode, RAM CODE n on its screen */
 +#endif
  
  /* --------------------------------------------------------------- audio --- */
- /* HALF_FRAMES (unity.c, from APP_BLOCK): the I2S half buffer, 256 frames = 5.8 ms at 44.1 kHz by default */
-@@ -235,153 +242,104 @@ static void log_line_send(const char *t)
+-/* HALF_FRAMES (unity.c, from APP_BLOCK): the I2S half buffer, 256 frames = 5.8 ms at 44.1 kHz by default */
++/* HALF_FRAMES (unity.c, from APP_BLOCK): the render's block, 256 frames = 5.8 ms at 44.1 kHz by default. (OGS 2.3, C4) i2s_half:
++ * the I2S half buffer, a whole number of renders — one (abuf, our own) from the start, more while the app asks
++ * (plat_audio_resume: its memory, the end of its effect pool). A larger half renders its blocks one after another in one
++ * interrupt, so one slow block borrows the time of the others (twins on the FM1 2026-12-07: dropouts 34 / 9 / 4 / 1 at 256 /
++ * 512 / 1024 / 2048). Measured on the twins with the half fixed at build time; the change while running is new */
+ #define HALF_WORDS (HALF_FRAMES * 2u)
+ #define FS 44100u
+ #define REND_FRAMES HALF_FRAMES             /* app_render's frames per call */
+ static int32_t abuf[2u * HALF_WORDS] __attribute__((aligned(4)));
++static int32_t *volatile abuf_p = abuf;            /* (OGS 2.3, C4) the DMA's buffer: abuf or the app's */
++static volatile uint32_t i2s_half = HALF_FRAMES;   /* (OGS 2.3, C4) frames in one half (ALNK_LEN = 2 x: 16 bits) */
+ 
+ #define DBG_MAGIC 0x44424731u                       /* "DBG1": read with `fm1t memr` */
+ struct fm1b_dbg {
+@@ -21,6 +34,10 @@ struct fm1b_dbg {
+     uint32_t crash_seen;                            /* the crash count already reported at a boot */
+ } fm1b_dbg __attribute__((section(".noinit")));
+ static uint8_t safe_mode;                           /* two failed boots: no audio, USB on (safe_main) */
++#ifdef APP_RES_OK
++static uint8_t safe_files;                          /* OGS (2.3): safe_main for the app's files in the flash that are missing
++                                                     * (APP_RES_OK at the start: 1; plat_await_install from the running app: 2) */
++#endif
+ int8_t clock_fix;                                   /* fm1_clock_stock() at the start: 0 stock already, 1 set, -1 failed */
+ static uint8_t power_boot[4];                       /* ANA_CON0, CON5, CON7, WLDO12_AUTO as the start found them */
+ static int8_t power_fix;                            /* fm1_power_stock(): 1 the DC-DC turned on, 0 it was on */
+@@ -33,7 +50,8 @@ static uint32_t wdt_stage __attribute__((section(".noinit")));   /* the main loo
+ 
+ static void render_block(int32_t *o)                /* ALNK0: one half, measured */
+ {
+-    uint32_t t0 = fm1_ticks(), us, budget = HALF_FRAMES * 1000000u / FS;
++    const uint32_t half = i2s_half;
++    uint32_t t0 = fm1_ticks(), us, budget = half * 1000000u / FS;
+     fm1b_dbg.in_audio = 1;
+ #if FELUCCA_UAC
+     if (!radio_quiet)                                 /* (USB audio's code is in the flash too: none while the radio
+@@ -49,7 +67,7 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
+ #else
+         const int full = 0;
+ #endif
+-        for (k = 0; k < HALF_FRAMES; k += REND_FRAMES) {
++        for (k = 0; k < half; k += REND_FRAMES) {
+             if (radio_quiet) {                        /* the radio calibrating: no flash reads (radio.c) */
+ #ifdef APP_QUIET
+                 app_quiet(o + 2u * k, REND_FRAMES);
+@@ -101,11 +119,21 @@ void fm1_alnk0_irq(void)                            /* via isr_alnk0 (hal/fm1_is
+     fm1_audio_ack_aux(p);
+     if (p & FM1_AUDIO_HALF) {
+         uint32_t half = fm1_audio_free_half();
+-        render_block(&abuf[half * HALF_WORDS]);
++#ifdef APP_RES_OK
++        if (app_off)                                /* OGS (2.3, plat_app_stop): the app renders no more: silence */
++            memset(&abuf_p[half * 2u * i2s_half], 0, 2u * i2s_half * sizeof abuf_p[0]);   /* (C4: the half in use) */
++        else
++#endif
++        render_block(&abuf_p[half * 2u * i2s_half]);
+         fm1_audio_ack_half();
+-        if (fm1_audio_free_half() != half) {
+-            fm1b_dbg.late++;                         /* the DMA moved on while we rendered */
+-            audio_xruns++;
++        {   /* OGS 2.3 (A7): a half that took two whole periods or more brings the DMA round to the same half again, so its
++             * position alone saw nothing (a block of 200 % and over counted 0, of 300 % 1): the measured time counts too,
++             * one lost half per whole period. Under 200 % the count is the same as before */
++            const uint32_t lost = fm1b_dbg.last_us / (i2s_half * 1000000u / FS);
++            if (fm1_audio_free_half() != half || lost) {
++                fm1b_dbg.late++;                     /* the DMA moved on while we rendered */
++                audio_xruns += lost > 1u ? lost : 1u;
++            }
+         }
+     }
+ }
+@@ -121,9 +149,28 @@ static void audio_init(void)
+ 
+ static void audio_silence(void)                     /* IRQs off (flash erase): the DMA would loop stale audio */
+ {
++    int32_t *const b = abuf_p;
++    const uint32_t n = 4u * i2s_half;
+     uint32_t i;
+-    for (i = 0; i < sizeof abuf / sizeof abuf[0]; i++)
+-        abuf[i] = 0;
++    for (i = 0; i < n; i++)
++        b[i] = 0;
++}
++
++/* (OGS 2.3, C4) the I2S half while running (plat.h). Main loop only, the app's output already faded: pause, then the app moves
++ * its memory around (nothing renders meanwhile: the interrupt only comes with a half), then resume with the new buffer */
++void plat_audio_pause(void) { fm1_audio_pause(); }
++void plat_audio_resume(uint32_t frames, int32_t *mem)
++{
++    uint32_t i;
++    if (!mem || frames <= HALF_FRAMES || frames % HALF_FRAMES || frames * 2u > 0xFFFFu || ((uintptr_t)mem & 3u)) {
++        frames = HALF_FRAMES;                       /* our own buffer: 256 as from the start */
++        mem = abuf;
++    }
++    for (i = 0; i < 4u * frames; i++)
++        mem[i] = 0;
++    i2s_half = frames;
++    abuf_p = mem;
++    fm1_audio_restart(mem, frames * 2u);
+ }
+ 
+ /* ------------------------------------------------------------ timer --- */
+@@ -169,7 +216,7 @@ void fm1_timer5_irq(void)
+ #endif
+     }
+ #ifdef APP_TICK
+-    if (sub == 0u) {                                /* 1 kHz: the app's tick (a clock, a sequencer) */
++    if (sub == 0u && APP_ON) {                      /* 1 kHz: the app's tick (a clock, a sequencer) */
+         in_tick = 1;
+         app_tick();
+         in_tick = 0;
+@@ -235,153 +282,106 @@ static void log_line_send(const char *t)
      f[n++] = 0xF7;
      ota_wire_send(f, n);
  }
@@ -569,12 +913,14 @@ index dd7cde2..4b36402 100644
 -        *q = 0;
 -        log_line_send(r);
 +#if FM1B_RTLZ
-+    {   /* (OGS 2.2.0, miejsce) .pdtab in NOINIT RAM: "tables 00000000" = its whole KiBs as fm1_cstart unpacked them, else the first
++    {   /* (OGS 2.2.0, miejsce) .pdtab in NOINIT RAM: "tables 00000000" = its whole 8 KiB blocks (OGS 2.3: rt_lz.h RT_CRC_SH) as
++         * fm1_cstart unpacked them, else the first
 +         * that differs, from 1 (its CRCs in front of the second stream; .ramro after it is the app's, written at its start) */
-+        const uint8_t *const lz = (const uint8_t *)_rt_load;
++        const uint8_t *const lz = (const uint8_t *)_data_load;   /* (OGS 2.3, miejsce: the streams from .data's place) */
 +        log_hex(b, "tables ", rt_crc_bad(lz + ((uint32_t)lz[0] | (uint32_t)lz[1] << 8 | (uint32_t)lz[2] << 16 | (uint32_t)lz[3] << 24),
 +                                         (const uint8_t *)_pdtab0,
-+                                         (const uint8_t *)_pdtab0 + (((uintptr_t)_pdtab1 - (uintptr_t)_pdtab0) & ~(uintptr_t)1023u)));
++                                         (const uint8_t *)_pdtab0 + (((uintptr_t)_pdtab1 - (uintptr_t)_pdtab0) &
++                                                                     ~(uintptr_t)((1u << RT_CRC_SH) - 1u))));
 +        log_line_send(b);
      }
 -    {   /* the power setup as the start found it (fm1_power_stock): "power boot FB 44 A5 C0 fix 0" is M-VAVE's */
@@ -667,7 +1013,7 @@ index dd7cde2..4b36402 100644
          log_line_send(b);
      }
      for (k = (int)plat_ble_log_total() - 1; k >= 0; k--) {
-@@ -391,23 +349,10 @@ static int log_frame(const uint8_t *p, uint32_t n)
+@@ -391,23 +391,10 @@ static int log_frame(const uint8_t *p, uint32_t n)
      }
      {
          extern uint32_t lock_max, lock_from;
@@ -695,7 +1041,7 @@ index dd7cde2..4b36402 100644
          log_line_send(b);
          t5_gap_max = t5_late = t5_run_max = lock_max = 0;
      }
-@@ -705,28 +650,30 @@ static void fm1_fault(const fm1_crash_t *c)
+@@ -705,28 +692,30 @@ static void fm1_fault(const fm1_crash_t *c)
  #endif
      fm1_audio_stop();
      lcd_fill(0, 0, 240, 240, RGB(160, 0, 0));
@@ -739,13 +1085,12 @@ index dd7cde2..4b36402 100644
      fm1_delay_ms(20);
      usb_detach();
      fm1_delay_ms(30);
-@@ -743,22 +690,32 @@ static void safe_main(void)
+@@ -743,28 +732,52 @@ static void safe_main(void)
  {
      char b[24];
      uint32_t t0, play, rec;
 -    lcd_fill(0, 0, 240, 240, C_BLACK);
-+    sys_clear();
-     sys_box(0, 18, 240, SYS_B, APP_NAME " SAFE MODE", C_HI, 1);
+-    sys_box(0, 18, 240, SYS_B, APP_NAME " SAFE MODE", C_HI, 1);
 -    sys_box(0, 52, 240, SYS_S, "IT CRASHED TWICE", C_WHITE, 1);
 -    sys_box(0, 72, 240, SYS_S, "WHILE STARTING.", C_WHITE, 1);
 -    sys_box(0, 102, 240, SYS_S, "NO SOUND. USB IS ON:", C_WHITE, 1);
@@ -753,12 +1098,23 @@ index dd7cde2..4b36402 100644
 -    sys_box(0, 142, 240, SYS_S, "WEB INSTALLER.", C_WHITE, 1);
 -    sys_box(0, 172, 240, SYS_S, "PLAY: TRY AGAIN", C_HI, 1);
 -    sys_box(0, 190, 240, SYS_S, "REC: UPDATE MODE", C_HI, 1);
-+    sys_line(52, "IT CRASHED TWICE", C_WHITE);
-+    sys_line(72, "WHILE STARTING.", C_WHITE);
++    sys_clear();
++#ifdef APP_RES_OK
++    if (safe_files) {                               /* OGS (2.3): not a crash: part of the install is not in the flash */
++        sys_box(0, 18, 240, SYS_B, APP_NAME " INSTALL", C_HI, 1);
++        sys_line(52, "THE INSTALL IS NOT", C_WHITE);
++        sys_line(72, "COMPLETE.", C_WHITE);
++    } else
++#endif
++    {
++        sys_box(0, 18, 240, SYS_B, APP_NAME " SAFE MODE", C_HI, 1);
++        sys_line(52, "IT CRASHED TWICE", C_WHITE);
++        sys_line(72, "WHILE STARTING.", C_WHITE);
++        sys_line(172, "PLAY: TRY AGAIN", C_HI);
++    }
 +    sys_line(102, "NO SOUND. USB IS ON:", C_WHITE);
 +    sys_line(122, "REINSTALL FROM THE", C_WHITE);
 +    sys_line(142, "WEB INSTALLER.", C_WHITE);
-+    sys_line(172, "PLAY: TRY AGAIN", C_HI);
 +    sys_line(190, "REC: UPDATE MODE", C_HI);
      if (fm1_crash.magic == FM1_CRASH_MAGIC) {
          b[0] = 'P';
@@ -767,7 +1123,7 @@ index dd7cde2..4b36402 100644
          hexs(b + 3, fm1_crash.pc);
 -        sys_box(0, 208, 240, SYS_S, b, C_GRAY, 1);
 +        sys_line(208, b, C_GRAY);
-     }
++    }
 +#if FM1B_RTLZ
 +    if (rt_bad) {                                   /* (OGS 2.1.0) not a crash: the RAM code came out wrong */
 +        b[0] = 'R';
@@ -778,10 +1134,27 @@ index dd7cde2..4b36402 100644
 +        sys_line(224, b, C_HI);
 +    }
 +#endif
-     fm1_input_init();
-     panel_init();
-     usb_start();
-@@ -776,7 +733,7 @@ static void safe_main(void)
++#ifdef APP_RES_OK
++    if (safe_files != 2u)                           /* (2: from the running app, all of this is up) */
++#endif
++    {
++        fm1_input_init();
++        panel_init();
++        usb_start();
++        fm1_timer5_start(isr_timer5, 1);
++        fm1_guard_lock_top();
++        fm1_irq_enable_all();
+     }
+-    fm1_input_init();
+-    panel_init();
+-    usb_start();
+-    fm1_timer5_start(isr_timer5, 1);
+-    fm1_guard_lock_top();
+-    fm1_irq_enable_all();
+     play = 1u << panel.btn[B_PLAY];
+     rec = 1u << panel.btn[B_REC];
+     t0 = fm1_ms;
+@@ -776,7 +789,7 @@ static void safe_main(void)
          if ((fm1_in.buttons & play) && fm1_ms - t0 > 500u) {
              bootguard.failed = 0;                   /* try the app again, from scratch */
              bootguard.pending = 0;
@@ -790,7 +1163,53 @@ index dd7cde2..4b36402 100644
              usb_detach();
              fm1_delay_ms(30);
              fm1_reboot();
-@@ -844,7 +801,13 @@ static void fm1_main(void)
+@@ -790,6 +803,13 @@ static void safe_main(void)
+         ota_service();
+         if (usb.ota_req) {
+             usb.ota_req = 0;
++#ifdef APP_STORE_HOME
++#if FM1B_RTLZ
++            if (!rt_bad)                            /* (the RAM code is not what was built: no more of it than before) */
++#endif
++            while (flash_ok && st_tidy() > 0)       /* OGS (2.3): every object home first, as before any update */
++                fm1_wdt_feed();
++#endif
+             if (flash_ok)
+                 ota_session();                      /* an install commits and resets; else back here */
+         }
+@@ -800,6 +820,31 @@ static void safe_main(void)
+     }
+ }
+ 
++#ifdef APP_RES_OK
++/* OGS (2.3, plat.h): the app is silenced and called no more from an interrupt (the render, the tick, the scan's
++ * hooks): what it does next takes its own files out of the flash, code of its among them. The caller goes on in
++ * the main loop and ends in plat_await_install */
++void plat_app_stop(void)
++{
++    if (APP_ON)
++        app_panic();
++    app_off = 1;                                    /* (an interrupt that began before this has ended by now: they do
++                                                     * not return into the main loop half done; the second core runs
++                                                     * only inside the render) */
++}
++/* OGS (2.3, plat.h): the running app cannot go on, its files in the flash are gone (it erased them for another
++ * firmware's install). The screen says so; USB stays as it is for the installer. Never returns */
++void plat_await_install(void)
++{
++    if (APP_ON)                                     /* (stopped already: its code may be gone, plat_app_stop) */
++        app_panic();
++    app_off = 1;
++    lcd_dark = 0;
++    safe_files = 2;
++    safe_main();
++}
++#endif
++
+ static void splash(void)                           /* the app's (APP_SPLASH), or its name and tagline on paper */
+ {
+ #ifdef APP_SPLASH
+@@ -844,7 +889,13 @@ static void fm1_main(void)
                                                       * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
          fm1_clock_read(clock_boot);
          clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
@@ -805,7 +1224,51 @@ index dd7cde2..4b36402 100644
  #if FM1B_WIFI
          if (flash_ok)
              FL_FAR(fl_uid_ram)(flash_uid);
-@@ -876,8 +839,8 @@ static void fm1_main(void)
+@@ -857,6 +908,11 @@ static void fm1_main(void)
+             ota_boot_cleanup();
+             fl_plain_window_init();                 /* the data area read in place, unencrypted (plat_data) */
+         }
++#ifdef APP_RES_OK
++        else
++            fl_plain_window_init();                 /* OGS (2.3): an unknown part is read all the same (plat_res: the app's
++                                                     * files; the window is the chip's, no command to the part) */
++#endif
+     }
+     lcd_init();
+     palette_set(APP_PALETTE);
+@@ -867,8 +923,31 @@ static void fm1_main(void)
+     }
+     fm1b_dbg.in_audio = 0;                          /* (.noinit: a crash inside the render left it set, and safe mode,
+                                                      * with no render to clear it, then never polled USB) */
++#ifdef APP_RES_OK
++    /* OGS (2.3): the app's read-only files in the flash (fm1.toml resources: the update loader writes them after the app)
++     * are not there or are another build's: the app does not start (it would run without its presets); USB is on, so
++     * an install from the web installer puts them back. Asked in safe mode too (two power cycles in its first seconds
++     * count as failed boots: the screen still names the files) */
++    {
++        uint32_t top = 1;
++#if FM1B_RTLZ
++        if (!rt_bad)                                /* (the app's tables in RAM came out wrong: not asked) */
++#endif
++        top = app_res_ok();
++        if (!top)
++            safe_files = 1;
++        if (safe_mode || safe_files)
++            safe_main();                            /* never returns */
++        /* (miejsce M4) the files hold code too, below flash offset top (the islands: device/app.ld), and their sums
++         * are this build's: only now may the program counter go there (bsp fm1_guard.h; until here, and on the
++         * screens above, the image and the RAM code alone) */
++        if (top > 1u && PLAT_DATA_OK(top - 1u, 1u))
++            fm1_guard_pc_top(FL_XIP(top) - 1u);
++    }
++#else
+     if (safe_mode)
+         safe_main();                                /* never returns */
++#endif
+     if (fm1_crash.magic == FM1_CRASH_MAGIC && fm1_crash.count != fm1b_dbg.crash_seen) {
+         char b[16];                                 /* a crash since the last boot: say so, a moment */
+         fm1b_dbg.crash_seen = fm1_crash.count;
+@@ -876,8 +955,8 @@ static void fm1_main(void)
          b[1] = 'C';
          b[2] = ' ';
          hexs(b + 3, fm1_crash.pc);
@@ -816,7 +1279,20 @@ index dd7cde2..4b36402 100644
          fm1_wdt_feed();
          fm1_delay_ms(2500);
          fm1_wdt_feed();
-@@ -926,6 +889,10 @@ static void fm1_main(void)
+@@ -888,6 +967,12 @@ static void fm1_main(void)
+     fm1_adc_init();
+     panel_init();
+     led_pos_init();
++#ifdef APP_STORE_HOME
++    /* OGS (2.3): every object home (storage.c st_tidy: an older firmware saved to the other half of a pair, or the
++     * power went before the tidying): the spares are free, and an older firmware finds every last save */
++    while (flash_ok && st_tidy() > 0)
++        fm1_wdt_feed();
++#endif
+ #if FM1B_CPU2
+     cpu2_boot();
+     cpu2_booting = 1;                               /* (plat_cpu2_set: the second core starts in app_init or never) */
+@@ -926,6 +1011,10 @@ static void fm1_main(void)
      for (;;) {
          fm1_wdt_feed();
          usb_retry(fm1_ms);
@@ -827,7 +1303,7 @@ index dd7cde2..4b36402 100644
          if (fm1_ms > 30000u && bootguard.pending) {     /* a crash or hang in the first 30 s counts */
              bootguard.pending = 0;
              bootguard.failed = 0;
-@@ -934,11 +901,18 @@ static void fm1_main(void)
+@@ -934,11 +1023,18 @@ static void fm1_main(void)
              int32_t a = fm1_an.con || fm1_an.pend ? (int32_t)fm1_an.master : fm1_adc_read(FM1_ADC_MASTER);
              if (a >= 0) {
                  knob += (a * 16 - knob) / 8;
@@ -849,7 +1325,18 @@ index dd7cde2..4b36402 100644
              batt_t = fm1_ms;
              if (b > 0)
                  batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 16 : b;
-@@ -983,6 +957,8 @@ static void fm1_main(void)
+@@ -977,12 +1073,19 @@ static void fm1_main(void)
+         if (usb.ota_req) {
+             usb.ota_req = 0;
+             app_panic();                            /* silence: the update rewrites the flash */
++#ifdef APP_STORE_HOME
++            while (flash_ok && st_tidy() > 0)       /* OGS (2.3): every object home first: the loader, and an older
++                                                     * firmware after it, know the pairs only */
++                fm1_wdt_feed();
++#endif
+             if (flash_ok)
+                 ota_session();                      /* returns only if nothing was committed */
+             app_ui_init();
          }
          if (usb.uboot_req)
              enter_uboot("UBOOT (USB)");
@@ -858,46 +1345,95 @@ index dd7cde2..4b36402 100644
  #if FM1B_CDC
          cdc_task();
  #endif
-@@ -1002,7 +978,7 @@ void fm1_cstart(void)
+@@ -998,11 +1101,25 @@ static void fm1_main(void)
+     }
+ }
+ 
++#if defined(APP_CRAM) && !defined(APP_PERF)       /* (OGS 3.0.0, E1) the cache RAM of this start (fm1_cstart) */
++void *plat_cram(uint32_t *bytes)
++{
++    *bytes = fm1_cache_ram_bytes();
++    return *bytes ? (void *)FM1_CR_LO : 0;
++}
++#else
++void *plat_cram(uint32_t *bytes)
++{
++    *bytes = 0;
++    return 0;
++}
++#endif
++
+ void fm1_cstart(void)
  {
-     uint32_t *s, *d, p3, src, wdt;
+-    uint32_t *s, *d, p3, src, wdt;
++    uint32_t *d, p3, src, wdt;
  #if FM1B_CPU2
 -    fm1_cpu1_stop();                                /* a second core that a reset left running would read the RAM
 +    fm1_cpu1_stop_now();                            /* a second core that a reset left running would read the RAM
                                                       * cleared below: held (registers only) */
  #endif
  #ifdef APP_CSTART
-@@ -1034,12 +1010,28 @@ void fm1_cstart(void)
+@@ -1034,13 +1151,56 @@ void fm1_cstart(void)
      fm1_irq_init();
      for (d = _bss_start; d < _bss_end; d++)
          *d = 0;
--    for (d = _pool_start; d < _pool_end; d++)
--        *d = 0;
-     for (s = _data_load, d = _data_start; d < _data_end; s++, d++)
-         *d = *s;
++#ifdef APP_PERF
++    const uint32_t perf_t0 = fm1_ticks();           /* (OGS 2.3, E0) the unpacking's time (device/perf.c; (OGS 2.3, miejsce) .data's too) */
++#endif
 +#if FM1B_RTLZ
-+    {                                               /* (OGS 2.2.0, miejsce) at _rt_load: where the second stream starts (from
-+                                                     * _rt_load, 4 B), .ram_text's stream; the second: .pdtab / .ramro (NOINIT) */
-+        const uint8_t *const lz = (const uint8_t *)_rt_load;
++    {                                               /* (OGS 2.2.0, miejsce) at _data_load (OGS 2.3, miejsce: was _rt_load; .data's
++                                                     * copy gone from the image): where the second stream starts (from there, 4 B),
++                                                     * where the third (4 B), .ram_text's stream; the second: .pdtab / .ramro (NOINIT);
++                                                     * (OGS 2.3) the third: .data, unpacked first, where it was copied (the safe mode
++                                                     * needs it whatever comes after) */
++        const uint8_t *const lz = (const uint8_t *)_data_load;
 +        const uint32_t po = (uint32_t)lz[0] | (uint32_t)lz[1] << 8 | (uint32_t)lz[2] << 16 | (uint32_t)lz[3] << 24;
-+        rt_bad = rt_crc_bad(rt_unlz(lz + 4, (uint8_t *)_rt_start, (const uint8_t *)_rt_end, (uint16_t *)_pool_start),
++        const uint32_t pd = (uint32_t)lz[4] | (uint32_t)lz[5] << 8 | (uint32_t)lz[6] << 16 | (uint32_t)lz[7] << 24;
++        uint32_t db = 0;
++        if ((uintptr_t)_data_end > (uintptr_t)_data_start)
++            db = rt_crc_bad(rt_unlz(lz + pd, (uint8_t *)_data_start, (const uint8_t *)_data_end, (uint16_t *)_pool_start),
++                            (const uint8_t *)_data_start, (const uint8_t *)_data_end);
++        rt_bad = rt_crc_bad(rt_unlz(lz + 8, (uint8_t *)_rt_start, (const uint8_t *)_rt_end, (uint16_t *)_pool_start),
 +                            (const uint8_t *)_rt_start, (const uint8_t *)_rt_end);   /* (OGS 2.1.0) packed: unpacked here, then
 +                                                     * checked; (OGS 2.2.0) the unpacker's probabilities in the pool, cleared below */
 +        if (!rt_bad && (uintptr_t)_ramro1 > (uintptr_t)_pdtab0)
 +            rt_bad = rt_crc_bad(rt_unlz(lz + po, (uint8_t *)_pdtab0, (const uint8_t *)_ramro1, (uint16_t *)_pool_start),
 +                                (const uint8_t *)_pdtab0, (const uint8_t *)_ramro1) << 8;   /* RAM CODE n00: the tables */
++        rt_bad |= db << 16;                         /* RAM CODE n0000: .data */
 +    }
 +    if (rt_bad)
 +        p3 |= 1u << 8;                              /* not what was built: safe mode (USB, no sound), never run it */
 +#else
-     for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++)
-         *d = *s;
++    {
++        const uint32_t *s;
++        for (s = _data_load, d = _data_start; d < _data_end; s++, d++)
++            *d = *s;
++        for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++)
++            *d = *s;
++    }
 +#endif
-+    for (d = _pool_start; d < _pool_end; d++)
-+        *d = 0;
+     for (d = _pool_start; d < _pool_end; d++)
+         *d = 0;
+-    for (s = _data_load, d = _data_start; d < _data_end; s++, d++)
+-        *d = *s;
+-    for (s = _rt_load, d = _rt_start; d < _rt_end; s++, d++)
+-        *d = *s;
++#if defined(APP_CRAM) && !defined(APP_PERF)
++    if (!(p3 >> 8))
++        fm1_cache_ram_init(APP_CRAM);              /* (OGS 3.0.0, E1) APP_CRAM data-cache ways as RAM (plat_cram) where upstream's
++                                                    * cache_ram_ways does it: the RAM code in place, the interrupts off, the
++                                                    * second core held; tested and zeroed (a failed test: the masks back, none) */
++#endif
++#ifdef APP_PERF
++    perf_cstart(p3 >> 8, fm1_ticks() - perf_t0);    /* (OGS 2.3, E0) the registers as found; the cache RAM only if asked (the
++                                                     * one-shot word), as upstream's cache_ram_ways: the RAM code in place,
++                                                     * the interrupts off, the second core held */
++#endif
      fm1_mailbox_clear();
++
      fm1_guard_enable(FM1_GUARD_STACK | FM1_GUARD_WRITE | FM1_GUARD_BUS | FM1_GUARD_PC);
      safe_mode = (uint8_t)(p3 >> 8);
+     fm1_boot.p3_rst = (uint8_t)p3;
 diff --git a/device/midi_uart.c b/device/midi_uart.c
 index b5b3642..89ee719 100644
 --- a/device/midi_uart.c
@@ -1046,8 +1582,214 @@ index 81894ea..23cf891 100644
 -    lcd_fill(0, 0, 240, 240, C_BLACK);
 +    sys_clear();
  }
+diff --git a/device/perf.c b/device/perf.c
+new file mode 100644
+index 0000000..95ca2eb
+--- /dev/null
++++ b/device/perf.c
+@@ -0,0 +1,200 @@
++/* SPDX-License-Identifier: MPL-2.0
++ * Copyright (C) 2026 Mike Johnson Beats; on fm1-base, Copyright (C) 2026 Charles Vestal */
++/* (OGS 2.3, E0) The measurement build's platform part (the app's app.h defines APP_PERF; plat.h plat_perf_*): the
++ * chip's counters (felucca-bsp's chip/fm1_perf.h), the second core's jobs (fm1_cpu1.h FM1_CPU1_PERF), a calibration,
++ * the registers at the start, and the cache RAM tried (fm1_cache_ram.h) from a one-shot word. Part of device/unity.c,
++ * before main_fm1.c (its fm1_cstart calls perf_cstart). Nothing here runs without a command, except perf_cstart's
++ * reads: without the word's magic the start is as without this file. */
++
++/* the cache RAM's one-shot word (as cpu2.c cpu2_seen: magic and value, kept across a reset): plat_perf_ways sets it and
++ * restarts; the start reads it, clears the magic and only then switches the ways, so a switch that ends in a reset
++ * starts the next time with none. The try's own record (try_*) stays for the readout of the start after. ms_*: the
++ * masks as the first try since power-on found them (kept until power-off): a start asked for 0 ways puts them back
++ * if they differ (masks a soft reset may not clear) */
++#define PERF_CR_MAGIC 0x52435057u              /* "WPCR" */
++#define PERF_TRY_MAGIC 0x59525450u             /* "PTRY" */
++#define PERF_MS_MAGIC 0x534D5057u              /* "WPMS" */
++static struct { uint32_t magic, ways, try_magic, try_ways, try_end, ms_magic, ms_dway0, ms_iway0; } perf_cr __attribute__((section(".noinit")));
++static uint32_t perf_boot[16];                 /* plat_perf_boot */
++
++/* fm1_cstart, the RAM code in place, the interrupts off, the second core held (where fm1-base upstream sets its
++ * cache_ram_ways): the registers as found; the try of the start before; the ways asked for, if the word says so and this
++ * is not safe mode. t_lz: the unpacking's ticks */
++static void perf_cstart(uint32_t safe, uint32_t t_lz)
++{
++    const uint32_t asked = perf_cr.magic == PERF_CR_MAGIC, w = asked ? perf_cr.ways : 0u;
++    uint32_t back = 0;
++    fm1_perf_regs(perf_boot);
++    perf_boot[9] = t_lz;
++    perf_boot[10] = perf_cr.try_magic == PERF_TRY_MAGIC ? (perf_cr.try_ways & 0xFFu) | (perf_cr.try_end & 0xFFu) << 8 | 1u << 16
++                                                       : 0u;   /* the start before: ways, 1 + status (0: it never ended) */
++    perf_cr.magic = 0;                         /* one-shot: off before the switch */
++    perf_cr.try_magic = 0;
++    if (asked && !w && !safe && perf_cr.ms_magic == PERF_MS_MAGIC
++        && (perf_boot[3] != perf_cr.ms_dway0 || perf_boot[4] != perf_cr.ms_iway0)
++        && (perf_boot[3] != 0x00FFFFFFu || perf_boot[4] != 0x0000FFFFu)   /* (OGS 3.0.0) every way a cache already: nothing to
++                                                                           * put back (2026-12-11: a remembered pair from an
++                                                                           * older start, D 0012000d I 00001f0e, was written
++                                                                           * over the full masks and the scenes ran on it) */
++        && perf_cr.ms_dway0 == ((perf_cr.ms_dway0 & 0xFFu) | (perf_cr.ms_dway0 & 0xFFu) << 8 | (perf_cr.ms_dway0 & 0xFFu) << 16)) {
++                                                                           /* the three masks alike, as the switch writes them */
++        uint32_t (*volatile set)(uint32_t, uint32_t) = fm1_cache_set;   /* (XIP -> RAM, as fm1_cache_ram_init) */
++        uint32_t now[9];
++        back = 1u | set(perf_cr.ms_dway0, perf_cr.ms_iway0) << 1;
++        fm1_perf_regs(now);
++        if (now[3] == perf_cr.ms_dway0 && now[4] == perf_cr.ms_iway0)
++            back |= 4u;
++        fm1_cr.dway = now[3];                  /* (the readout: the masks after) */
++        fm1_cr.iway = now[4];
++    }
++    if (w && w <= FM1_CR_MAX && !safe) {
++        perf_cr.try_ways = w;
++        perf_cr.try_end = 0;
++        perf_cr.try_magic = PERF_TRY_MAGIC;    /* (a reset inside the switch: the next start reads try_end 0) */
++        fm1_cache_ram_init(w);
++        perf_cr.try_end = 1u + fm1_cr.status;
++        if (perf_cr.ms_magic != PERF_MS_MAGIC && fm1_cr.status != FM1_CR_OFF) {
++            perf_cr.ms_dway0 = fm1_cr.dway0;   /* the first try since power-on: the masks as found */
++            perf_cr.ms_iway0 = fm1_cr.iway0;
++            perf_cr.ms_magic = PERF_MS_MAGIC;
++        }
++    }
++    perf_boot[11] = fm1_cr.ways | fm1_cr.status << 8 | back << 16;   /* back: 1 asked, 2 written, 4 read back as kept */
++    perf_boot[12] = fm1_cr.dway;
++    perf_boot[13] = fm1_cr.iway;
++    perf_boot[14] = fm1_cr.bad_at;
++    perf_boot[15] = fm1_cr.dway0;
++}
++
++/* a core's cycle count moves: two reads 100 us apart differ */
++static int perf_moves(uint32_t core)
++{
++    uint32_t a[4], b[4], t0 = fm1_ticks();
++    fm1_perf_read(core, a);
++    while ((uint32_t)(fm1_ticks() - t0) < 100u * FM1_TICKS_PER_US)
++        ;
++    fm1_perf_read(core, b);
++    return a[0] != b[0];
++}
++
++uint32_t plat_perf_on(int on)
++{
++    const uint32_t f = plat_lock();
++    fm1_perf_set((uint32_t)on & 3u);           /* (0: off whatever was found — bits a reset or a crash left too) */
++    plat_unlock(f);
++
++    return (uint32_t)perf_moves(0) | (uint32_t)perf_moves(1) << 1;
++}
++
++void plat_perf_read(uint32_t core, uint32_t out[4]) { fm1_perf_read(core & 1u, out); }
++
++const uint32_t *plat_perf_boot(void) { return perf_boot; }
++
++#if FM1B_CPU2
++uint32_t plat_perf_job(uint32_t i) { return i < FM1_CPU1_PERF_N * 6u ? fm1_cpu1_perf.j[i / 6u][i % 6u] : 0u; }
++void plat_perf_jobs_zero(void)
++{                                              /* (off while cleared: a job ending meanwhile adds to a zeroed row at worst) */
++    const uint32_t on = fm1_cpu1_perf.on;
++    uint32_t k;
++    fm1_cpu1_perf.on = 0;
++    fm1_cpu1_sync();
++    for (k = 0; k < FM1_CPU1_PERF_N * 6u; k++)
++        fm1_cpu1_perf.j[k / 6u][k % 6u] = 0;
++    fm1_cpu1_sync();
++    fm1_cpu1_perf.on = on;
++}
++void plat_perf_jobs_on(int on)
++{
++    fm1_cpu1_perf.on = (uint32_t)(on != 0);
++    fm1_cpu1_sync();
++}
++#else
++uint32_t plat_perf_job(uint32_t i) { (void)i; return 0; }
++void plat_perf_jobs_zero(void) {}
++void plat_perf_jobs_on(int on) { (void)on; }
++#endif
++
++volatile uint32_t *plat_perf_cr(uint32_t *words)
++{
++    *words = fm1_cache_ram_bytes() / 4u;
++    return *words ? (uint32_t *)(uintptr_t)FM1_CR_LO : 0;
++}
++
++
++
++/* the calibration's cases: a loop in RAM with no memory (felucca-bsp's fm1_perf_ramloop, FM1_PERF_CAL) */
++static volatile uint32_t perf_sink;
++/* lo .. lo + n bytes of the flash read as data, one word every 32 B (a cache line) */
++static void perf_flash_read(const volatile uint32_t *p, uint32_t n)
++{
++    uint32_t s = 0, i;
++    for (i = 0; i < n / 4u; i += 8u)
++        s += p[i];
++    perf_sink = s;
++}
++extern uint32_t _pool_start[];                 /* (OGS 3.0.0, R8 E5) RAM to read like the flash in case 4 */
++static void perf_case(uint32_t *o, int k, const volatile uint32_t *p)
++{
++    uint32_t a[4], b[4], i;
++    uint32_t (*volatile ram)(uint32_t) = fm1_perf_ramloop;   /* (XIP -> RAM: through a pointer) */
++    uint32_t (*volatile fla)(uint32_t) = fm1_perf_flashloop;   /* (OGS 3.0.0, R8 E2: felucca-bsp fm1_perf.h) */
++    const uint32_t f = plat_lock();
++    if (k == 1)
++        perf_sink = fla(16u);                  /* (its lines into the cache first: warm) */
++    fm1_perf_read(0, a);
++    if (k == 0)
++        perf_sink = ram(4096u);
++    else if (k == 1)
++        perf_sink = fla(4096u);
++    else if (k == 2 || k == 3)
++        perf_flash_read(p, 16384u);
++    else
++        perf_flash_read(_pool_start, 16384u);
++    fm1_perf_read(0, b);
++    plat_unlock(f);
++    for (i = 0; i < 4u; i++)
++        o[i] = b[i] - a[i];
++}
++/* out[24]: core 0's four counts (cycles, IF, RD, WR) for 0 a RAM loop of 4096 steps, 1 the same loop in the flash (warm),
++ * 2 16 KiB of the flash read as data, one word a line (512 lines, cold the first time after the start: code, never read as
++ * data), 3 the same 16 KiB at once again (warm, if the data cache keeps flash data), 4 16 KiB of RAM (the pool) the same way;
++ * 5: cycles and TIMER4 ticks over 1 ms (the clock: about 15 a tick at 360 MHz). Each case with the interrupts off (run it with
++ * nothing playing). (OGS 3.0.0, R8 E2 / E5: until then 1 was 64 KiB of the flash and 2 its first 16 KiB after them — evicted
++ * by then, so it never showed whether flash data stays; 3 / 4 a straight-line code's first / second run: 96 % / 3 % IF) */
++void plat_perf_cal(uint32_t out[24])
++{
++    const uint32_t *p = (const uint32_t *)(const void *)fm1_xip_ptr(0x14120u);   /* (the image's code from 64 KiB in: XIP 0x02010120) */
++    uint32_t a[4], b[4], t0, f;
++    int k;
++    for (k = 0; k < 5; k++)
++        perf_case(out + 4 * k, k, p);
++    f = plat_lock();
++    fm1_perf_read(0, a);
++    t0 = fm1_ticks();
++    while ((uint32_t)(fm1_ticks() - t0) < 1000u * FM1_TICKS_PER_US)
++        ;
++    fm1_perf_read(0, b);
++    out[21] = fm1_ticks() - t0;
++    plat_unlock(f);
++    out[20] = b[0] - a[0];
++    out[22] = out[23] = 0;
++}
++
++/* the next start with w data-cache ways as RAM (the one-shot word; 0: none), then a restart now, the way safe mode's
++ * PLAY restarts. Main loop. -1: not now (the first 35 s: the boot guard would count the restart as a failed start) */
++int plat_perf_ways(uint32_t w)
++{
++    if (fm1_ms < 35000u || w > FM1_CR_MAX)
++        return -1;
++    const uint32_t f = plat_lock();
++    fm1_perf_set(0);                           /* (the counters off: a restart does not clear them) */
++    plat_unlock(f);
++    perf_cr.ways = w;
++    perf_cr.magic = PERF_CR_MAGIC;             /* (0 ways asked too: the masks back as found, if they differ) */
++    fm1_audio_stop();
++    usb_detach();
++    fm1_delay_ms(30);
++    bootguard.pending = 0;                     /* (intentional: not a failed start) */
++    fm1_reboot();
++    return 0;
++}
 diff --git a/device/plat_fm1.c b/device/plat_fm1.c
-index 9d462de..d97a6d9 100644
+index 9d462de..25011a8 100644
 --- a/device/plat_fm1.c
 +++ b/device/plat_fm1.c
 @@ -41,11 +41,14 @@ int32_t plat_enc(int role)
@@ -1065,11 +1807,16 @@ index 9d462de..d97a6d9 100644
  int plat_battery(void)                           /* (a level moves once the reading is 4 past its threshold) */
  {
      static const int16_t AT[3] = {531, 561, 591};
-@@ -177,18 +180,16 @@ const uint8_t *plat_data(uint32_t off)
+@@ -177,18 +180,21 @@ const uint8_t *plat_data(uint32_t off)
  {
      return flash_ok && PLAT_DATA_OK(off, 1u) ? (const uint8_t *)FL_XIP(off) : 0;
  }
 -int plat_data_erase(uint32_t off)
++#ifdef APP_RES_OK
++/* OGS (2.3, plat.h): an app's read-only files: read also from a part this firmware cannot write (RAM only, as before
++ * them: the image itself runs from it) */
++const uint8_t *plat_res(uint32_t off) { return PLAT_DATA_OK(off, 1u) ? (const uint8_t *)FL_XIP(off) : 0; }
++#endif
 +int plat_data_erase(uint32_t off)                 /* (in slices, the scan running: unity.c soft_erase) */
  {
 -    uint32_t took;
@@ -1087,7 +1834,17 @@ index 9d462de..d97a6d9 100644
  }
  /* a pull from the host in the update's framing (ota.c ota_read), and how long it may take */
  int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { return n > 512u ? -1 : ota_read(addr, dst, n); }
-@@ -314,6 +315,61 @@ int plat_store_load(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? s
+@@ -207,7 +213,8 @@ void plat_yield(void)
+     wifi_poll();                                  /* WiFi's tasks, once on */
+ #endif
+ #ifdef APP_YIELD
+-    app_yield();
++    if (APP_ON)
++        app_yield();
+ #endif
+ }
+ 
+@@ -314,6 +321,108 @@ int plat_store_load(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? s
  int plat_store_head(uint32_t obj, void *dst, uint32_t n) { return flash_ok ? st_load_head(obj, dst, n) : -1; }
  int plat_store_size(uint32_t obj) { return flash_ok ? st_size(obj) : -1; }
  int plat_store_save(uint32_t obj, const void *src, uint32_t len) { return flash_ok ? st_save(obj, src, len) : -9; }
@@ -1096,6 +1853,10 @@ index 9d462de..d97a6d9 100644
 +{
 +    return flash_ok ? st_patch(obj, len, off, src, n) : -9;
 +}
++#ifdef APP_STORE_HOME
++int plat_store_tidy(void) { return flash_ok ? st_tidy() : 0; }   /* OGS (2.3): plat.h */
++int plat_store_away(void) { return flash_ok && st_away != 0u; }
++#endif
 +/* OGS: the current copy read in place (plat.h). The same choice as st_current (the valid header with the higher seq, A
 + * on a tie; a payload with a bad CRC hands over to the other copy), the headers read through XIP; a payload's CRC is
 + * checked once per copy, seq and CRC (st_vw): a list of names costs two headers a name */
@@ -1127,6 +1888,7 @@ index 9d462de..d97a6d9 100644
 +    }
 +    return p;
 +}
++#ifndef APP_STORE_HOME
 +const uint8_t *plat_store_view(uint32_t obj, uint32_t *n)
 +{
 +    const st_hdr_t *a, *b, *h = 0;
@@ -1146,15 +1908,57 @@ index 9d462de..d97a6d9 100644
 +    *n = h->len;
 +    return p;
 +}
++#else
++/* OGS (2.3): with homes and spares (storage.c), the same choice as st_find: the valid header with the highest seq
++ * among the home, the other half of the pair and the spares (the lower place on a tie), a spare's copy only while
++ * the pair is as that copy saw it or has lost a copy (st_seen); a payload with a bad CRC hands over to the next */
++static int st_vseen(uint32_t obj, const st_hdr_t *s)
++{
++    uint32_t i;
++    for (i = 0; i < 2u; i++) {
++        const st_hdr_t *t = st_vhead(obj, i);
++        if (t && t->hcrc != s->rsv[i])
++            return 0;
++    }
++    return 1;
++}
++const uint8_t *plat_store_view(uint32_t obj, uint32_t *n)
++{
++    const st_hdr_t *h, *best;
++    const uint8_t *p;
++    uint32_t bad = 0, i, at = 0;
++    if (!flash_ok || obj >= OBJ_NOBJ)
++        return 0;
++    for (;;) {
++        best = 0;
++        for (i = 0; i < st_nloc(obj); i++)
++            if (!(bad >> i & 1u) && (h = st_vhead(obj, i)) != 0 && (i < 2u || st_vseen(obj, h)) &&
++                (!best || h->seq > best->seq)) {
++                best = h;
++                at = i;
++            }
++        if (!best)
++            return 0;
++        if ((p = st_vbody(obj, at, best)) != 0)
++            break;
++        bad |= 1u << at;
++    }
++    if (!best->len)                               /* (an empty object is none, as st_load) */
++        return 0;
++    *n = best->len;
++    return p;
++}
++#endif
++/* (the in-place view ends here: tools/v230_store_test.mjs of OG Synth compiles this block on the host) */
  
  static volatile uint32_t audio_cpu_pct, audio_xruns;
  uint32_t plat_cpu_pct(void) { return audio_cpu_pct; }
 diff --git a/device/rt_lz.h b/device/rt_lz.h
 new file mode 100644
-index 0000000..4ba9240
+index 0000000..cca6b4b
 --- /dev/null
 +++ b/device/rt_lz.h
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,202 @@
 +/* SPDX-License-Identifier: MPL-2.0
 + * Copyright (C) 2026 Mike Johnson Beats */
 +/* (OGS 2.1.0) .ram_text packed at its load address (tools/build.py rt_lz, fm1.toml ram_text_lz), unpacked at boot, before anything
@@ -1164,12 +1968,14 @@ index 0000000..4ba9240
 + * a binary range coder; its encoder: Python's lzma, a raw LZMA1 stream, lc 0 / lp 1 / pb 1: pi32v2's instructions are 2-byte
 + * aligned), written here from the format: 35.6 KB -> 19.2 KB, ~2.4 KB less than deflate. Its probabilities (RT_NPROB x 2 B, ~5 KB)
 + * live in scratch the caller gives (main_fm1.c: the pool's start, before the pool is cleared).
-+ * In front of the stream: a CRC-32 (IEEE, as zlib's) of every 1 KiB of the section, the last one shorter, low byte first (rt_unlz
++ * In front of the stream: a CRC-32 (IEEE, as zlib's) of every 8 KiB (RT_CRC_SH; OGS 2.3, miejsce: was every 1 KiB, then 4 KiB — the same
++ * check, fewer CRCs in the image; .pdtab's log check keeps its 8 KiB) of the section, the last one shorter, low byte first (rt_unlz
 + * returns where they are): rt_crc_bad checks what was unpacked on the device (main_fm1.c: a difference = safe mode, RAM CODE n on its
 + * screen, instead of running it). */
 +#pragma once
 +#include <stdint.h>
 +
++#define RT_CRC_SH 13u                          /* (OGS 2.3, miejsce) a CRC per 1 << RT_CRC_SH bytes (tools/build.py rt_lz: the same) */
 +#define RT_LP 1u                                /* the literal's context: the position's low bit (lc 0: not the byte before) */
 +#define RT_PB 1u                                /* the position bits of the other contexts */
 +#define RT_MATCH 0u                             /* the probabilities, by context: a match or a literal [state][position] */
@@ -1246,7 +2052,7 @@ index 0000000..4ba9240
 +    uint8_t *const d0 = d;
 +    rt_rc_t r;
 +    uint32_t i, st = 0, rep0 = 1, rep1 = 1, rep2 = 1, rep3 = 1, n, x;
-+    r.s = s + 4u * (((uint32_t)(e - d) + 1023u) >> 10) + 5u;
++    r.s = s + 4u * (((uint32_t)(e - d) + (1u << RT_CRC_SH) - 1u) >> RT_CRC_SH) + 5u;
 +    r.code = (uint32_t)r.s[-4] << 24 | (uint32_t)r.s[-3] << 16 | (uint32_t)r.s[-2] << 8 | r.s[-1];   /* (its first byte: 0) */
 +    r.range = 0xFFFFFFFFu;
 +    r.p = scratch;
@@ -1329,12 +2135,12 @@ index 0000000..4ba9240
 +    return s;
 +}
 +
-+static uint32_t rt_crc_bad(const uint8_t *t, const uint8_t *d, const uint8_t *e)   /* 0: as built; else the first 1 KiB that
++static uint32_t rt_crc_bad(const uint8_t *t, const uint8_t *d, const uint8_t *e)   /* 0: as built; else the first block that
 +                                                                                  * differs, from 1 */
 +{
 +    uint32_t k = 0, c, n;
 +    while (d < e) {
-+        n = (uint32_t)(e - d) < 1024u ? (uint32_t)(e - d) : 1024u;
++        n = (uint32_t)(e - d) < (1u << RT_CRC_SH) ? (uint32_t)(e - d) : (1u << RT_CRC_SH);
 +#ifdef RT_CRC32                                 /* (OGS 2.2.0) the firmware's own zlib CRC-32 (main_fm1.c: storage.c st_crc32c) */
 +        c = RT_CRC32(0u, d, n);
 +        d += n;
@@ -1356,7 +2162,7 @@ index 0000000..4ba9240
 +    return 0;
 +}
 diff --git a/device/storage.c b/device/storage.c
-index 151a650..31ea65e 100644
+index 151a650..29c270d 100644
 --- a/device/storage.c
 +++ b/device/storage.c
 @@ -18,8 +18,9 @@
@@ -1388,53 +2194,192 @@ index 151a650..31ea65e 100644
      while (n--) {
          c ^= *b++;
          c = (c >> 4) ^ T[c & 15u];
-@@ -45,6 +47,7 @@ static uint32_t st_crc32(const void *p, uint32_t n)   /* zlib CRC-32, 4 bits per
+@@ -45,7 +47,9 @@ static uint32_t st_crc32(const void *p, uint32_t n)   /* zlib CRC-32, 4 bits per
      }
      return ~c;
  }
 +static uint32_t st_crc32(const void *p, uint32_t n) { return st_crc32c(0, p, n); }   /* zlib CRC-32 */
  
++#ifndef APP_STORE_HOME
  static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy A (0) / B (1) */
  {
-@@ -132,18 +135,13 @@ static int st_load_head(uint32_t obj, void *dst, uint32_t n)
+     static const uint32_t map[OBJ_NOBJ] = APP_STORE_MAP;
+@@ -96,6 +100,123 @@ static int st_current(uint32_t obj, st_hdr_t *h)
+     return -1;
+ }
+ 
++#else
++/* OGS (2.3): a home sector and shared spares (app.h APP_STORE_HOME, APP_STORE_SPARE). An object with a home keeps ONE
++ * sector of its old A/B pair for good. The other half of the pair is given up: the app's read-only resources live
++ * there (written by the update loader), or it is one of the few spares the homed objects share. A save of an object
++ * that is at home goes to a free spare (erase, payload, header last, as ever: the copy at home stays in charge until
++ * the header is there); a save of an object that is away goes home. st_tidy sends the objects that are away back
++ * home (the same payload, seq + 1): the spares are free again, and an older firmware, which knows the pairs only,
++ * finds the last save.
++ *   Reading: the valid copy with the highest seq among the home, the other half of the pair (an older firmware
++ * saved there) and the spares. A copy in a spare carries what the object's pair looked like when it was written
++ * (rsv: the two headers' CRCs, 0 = no copy there): it counts only while the pair still looks like that, or has
++ * lost a copy. A pair that got another copy since is newer than the spare, whatever the seq: an older firmware
++ * saved there after a save of ours it could not see (it starts again from seq 1 when it found no copy at all).
++ *   An older firmware reads the pair (the home copy: all but the saves since the object last went home) and saves
++ * to the other half (the resource there is gone, never the data). We then find the copy there and send it home;
++ * the next update installs the resources again.
++ * APP_STORE_HOME: per object 0 / 1 = the copy (A / B) of its pair that is its home; 2 = a plain A/B pair, as ever.
++ * APP_STORE_SPARE: the spares' flash offsets, each the other half of a homed object's pair (that object saves
++ * there first: A/B as ever while nobody else needs the spare). */
++static const uint8_t st_home[OBJ_NOBJ] = APP_STORE_HOME;
++static const uint32_t st_spare[] = APP_STORE_SPARE;
++#define ST_NSPARE ((uint32_t)(sizeof st_spare / sizeof st_spare[0]))
++/* a bit per object and no more: st_tidy drops every one of them, so st_away is 0 once all are where they belong
++ * (plat_store_away: with a bit that no object owns, the app would tidy, and fade the output for it, without end) */
++#define ST_AWAY_ALL (0xFFFFFFFFu >> (32u - OBJ_NOBJ))
++static uint32_t st_away = ST_AWAY_ALL;         /* objects that may be away from home (st_tidy looks: all, after a boot) */
++_Static_assert(OBJ_NOBJ >= 1 && OBJ_NOBJ <= 32, "st_away: a bit per object");
++
++/* where a copy of the object may sit. A plain pair: 0 A, 1 B. With a home: 0 the home, 1 the other half of its
++ * pair, 2.. the spares */
++static uint32_t st_nloc(uint32_t obj) { return st_home[obj] < 2u ? 2u + ST_NSPARE : 2u; }
++static uint32_t st_sector(uint32_t obj, uint32_t loc)
++{
++    static const uint32_t map[OBJ_NOBJ] = APP_STORE_MAP;
++    if (st_home[obj] < 2u) {
++        if (loc >= 2u)
++            return st_spare[loc - 2u];
++        loc ^= st_home[obj];
++    }
++    return map[obj] + loc * ST_SECTOR;
++}
++
++static uint8_t st_buf[ST_PAYLOAD_MAX] __attribute__((aligned(4)));
++
++static int st_head(uint32_t obj, uint32_t loc, st_hdr_t *h)   /* commit record valid: 0 */
++{
++    if (st_read(st_sector(obj, loc), h, sizeof *h))
++        return -1;
++    if (h->magic != ST_MAGIC || h->type != obj || h->len > ST_PAYLOAD_MAX ||
++        h->hcrc != st_crc32(h, sizeof *h - 4u))
++        return -1;
++    return 0;
++}
++
++/* payload CRC ok: 0. keep 0: through st_buf (the payload is left there); keep 1: st_buf is not touched */
++static int st_body(uint32_t obj, uint32_t loc, const st_hdr_t *h, int keep)
++{
++    uint32_t base = st_sector(obj, loc) + ST_PAYLOAD_OFF, off, c = 0;
++    uint8_t t[64];
++    if (!keep)
++        return st_read(base, st_buf, h->len) || st_crc32(st_buf, h->len) != h->crc ? -1 : 0;
++    for (off = 0; off < h->len; off += sizeof t) {
++        uint32_t n = h->len - off > sizeof t ? (uint32_t)sizeof t : h->len - off;
++        if (st_read(base + off, t, n))
++            return -1;
++        c = st_crc32c(c, t, n);
++    }
++    return c != h->crc ? -1 : 0;
++}
++
++/* a spare's copy of the object (its header s): the pair is as the copy saw it, or has lost a copy since: 1 */
++static int st_seen(uint32_t obj, const st_hdr_t *s)
++{
++    st_hdr_t t;
++    uint32_t i;
++    for (i = 0; i < 2u; i++)
++        if (st_head(obj, i, &t) == 0 && t.hcrc != s->rsv[i])
++            return 0;
++    return 1;
++}
++
++/* the current copy: the valid one with the highest seq (the lower place on a tie: A, the home, the pair), -1 when
++ * none is valid; a copy whose payload fails hands over to the next best. *h gets its header (keep: st_body) */
++static int st_find(uint32_t obj, st_hdr_t *h, int keep)
++{
++    st_hdr_t t;
++    uint32_t bad = 0, i;
++    for (;;) {
++        int best = -1;
++        for (i = 0; i < st_nloc(obj); i++)
++            if (!(bad >> i & 1u) && st_head(obj, i, &t) == 0 && (i < 2u || st_seen(obj, &t)) &&
++                (best < 0 || t.seq > h->seq)) {
++                best = (int)i;
++                *h = t;
++            }
++        if (best < 0 || st_body(obj, (uint32_t)best, h, keep) == 0)
++            return best;
++        bad |= 1u << best;
++    }
++}
++static int st_current(uint32_t obj, st_hdr_t *h) { return st_find(obj, h, 0); }   /* (its payload is left in st_buf) */
++
++/* the highest seq any copy of the object carries, one that no longer counts too (a spare's whose pair has changed:
++ * an older firmware starts again from 1 when it found no copy). A new copy goes above them all, so a copy that
++ * stopped counting never comes back over a newer one when the pair loses a copy */
++static uint32_t st_top(uint32_t obj)
++{
++    st_hdr_t t;
++    uint32_t i, top = 0;
++    for (i = 0; i < st_nloc(obj); i++)
++        if (st_head(obj, i, &t) == 0 && t.seq > top)
++            top = t.seq;
++    return top;
++}
++
++#endif
++
+ /* load object into dst (up to max bytes); returns the length, or -1 (none; an empty object is none too: a restore
+  * writes one for an object the backup did not have, backup.c) */
+ static int st_load(uint32_t obj, void *dst, uint32_t max)
+@@ -132,18 +253,77 @@ static int st_load_head(uint32_t obj, void *dst, uint32_t n)
      return (int)n;
  }
  
--static int st_save(uint32_t obj, const void *src, uint32_t len)
++#ifndef APP_STORE_HOME
 +/* st_buf (len bytes) -> the copy that is not cur (st_current's: 0 A, 1 B, -1 none), as seq + 1 (OGS: st_save and
 + * st_patch) */
 +static int st_commit(uint32_t obj, uint32_t len, int cur, uint32_t seq)
++{
++    uint32_t base = st_sector(obj, cur == 0 ? 1u : 0u), off;   /* write the other copy */
++    int rc;
++    st_hdr_t h;
++    if ((rc = st_erase(base)) != 0)
++        return rc;
++    for (off = 0; off < len; off += 256u) {
++        uint32_t n = len - off > 256u ? 256u : len - off;
++        if ((rc = st_prog(base + ST_PAYLOAD_OFF + off, st_buf + off, n)) != 0)
++            return rc;
++    }
++    h.magic = ST_MAGIC;
++    h.type = (uint16_t)obj;
++    h.slot = (uint16_t)(cur == 0 ? 1 : 0);
++    h.seq = seq + 1u;
++    h.len = len;
++    h.crc = st_crc32(st_buf, len);
++    h.rsv[0] = h.rsv[1] = 0xFFFFFFFFu;
++    h.hcrc = st_crc32(&h, sizeof h - 4u);
++    if ((rc = st_prog(base, &h, sizeof h)) != 0)       /* the commit record, last */
++        return rc;
++    {   /* read back: a write-protected or failing part must not report SAVED */
++        st_hdr_t chk;
++        uint32_t c = cur == 0 ? 1u : 0u;
++        if (st_head(obj, c, &chk) || chk.seq != h.seq || st_body(obj, c, &chk))
++            return -7;
++    }
++    return 0;
++}
++
+ static int st_save(uint32_t obj, const void *src, uint32_t len)
  {
 -    uint32_t seq, base, off;
 -    int cur, rc;
-+    uint32_t base = st_sector(obj, cur == 0 ? 1u : 0u), off;   /* write the other copy */
-+    int rc;
-     st_hdr_t h;
--    if (len > ST_PAYLOAD_MAX)
--        return -1;
--    cur = st_current(obj, &h);
--    seq = cur < 0 ? 0u : h.seq;
--    base = st_sector(obj, cur == 0 ? 1u : 0u);       /* write the other copy */
--    for (off = 0; off < len; off++)
--        st_buf[off] = ((const uint8_t *)src)[off];    /* the driver wants RAM sources */
-     if ((rc = st_erase(base)) != 0)
-         return rc;
-     for (off = 0; off < len; off += 256u) {
-@@ -169,3 +167,34 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
-     }
-     return 0;
- }
-+
-+static int st_save(uint32_t obj, const void *src, uint32_t len)
-+{
 +    uint32_t off;
 +    int cur;
-+    st_hdr_t h;
-+    if (len > ST_PAYLOAD_MAX)
-+        return -1;
-+    cur = st_current(obj, &h);
-+    for (off = 0; off < len; off++)
-+        st_buf[off] = ((const uint8_t *)src)[off];    /* the driver wants RAM sources */
+     st_hdr_t h;
+     if (len > ST_PAYLOAD_MAX)
+         return -1;
+     cur = st_current(obj, &h);
+-    seq = cur < 0 ? 0u : h.seq;
+-    base = st_sector(obj, cur == 0 ? 1u : 0u);       /* write the other copy */
+     for (off = 0; off < len; off++)
+         st_buf[off] = ((const uint8_t *)src)[off];    /* the driver wants RAM sources */
 +    return st_commit(obj, len, cur, cur < 0 ? 0u : h.seq);
 +}
 +
@@ -1455,6 +2400,158 @@ index 151a650..31ea65e 100644
 +        st_buf[off + i] = ((const uint8_t *)src)[i];
 +    return st_commit(obj, len, cur, cur < 0 ? 0u : h.seq);
 +}
++#else
++/* st_buf (len bytes) -> the object's copy at place loc, as seq: erase, payload, header last, read back */
++static int st_put(uint32_t obj, uint32_t len, uint32_t loc, uint32_t seq)
++{
++    uint32_t base = st_sector(obj, loc), off;
++    int rc;
++    st_hdr_t h;
+     if ((rc = st_erase(base)) != 0)
+         return rc;
+     for (off = 0; off < len; off += 256u) {
+@@ -153,19 +333,137 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
+     }
+     h.magic = ST_MAGIC;
+     h.type = (uint16_t)obj;
+-    h.slot = (uint16_t)(cur == 0 ? 1 : 0);
+-    h.seq = seq + 1u;
++    h.slot = (uint16_t)loc;
++    h.seq = seq;
+     h.len = len;
+     h.crc = st_crc32(st_buf, len);
+     h.rsv[0] = h.rsv[1] = 0xFFFFFFFFu;
++    for (off = 0; loc >= 2u && off < 2u; off++) {      /* a spare: what the pair looks like now (st_seen) */
++        st_hdr_t t;
++        h.rsv[off] = st_head(obj, off, &t) == 0 ? t.hcrc : 0u;
++    }
+     h.hcrc = st_crc32(&h, sizeof h - 4u);
+     if ((rc = st_prog(base, &h, sizeof h)) != 0)       /* the commit record, last */
+         return rc;
+     {   /* read back: a write-protected or failing part must not report SAVED */
+         st_hdr_t chk;
+-        uint32_t c = cur == 0 ? 1u : 0u;
+-        if (st_head(obj, c, &chk) || chk.seq != h.seq || st_body(obj, c, &chk))
++        if (st_head(obj, loc, &chk) || chk.seq != h.seq || st_body(obj, loc, &chk, 0))
+             return -7;
+     }
++    if (loc)
++        st_away |= 1u << obj;                          /* (a plain pair's bit: st_tidy drops it) */
++    return 0;
++}
++
++/* the homed object whose CURRENT copy sits in spare k, or -1: the spare is free (st_buf is not touched) */
++static int st_spare_user(uint32_t k)
++{
++    st_hdr_t h;
++    uint32_t obj;
++    int loc;
++    if (st_read(st_spare[k], &h, sizeof h) || h.magic != ST_MAGIC || h.type >= OBJ_NOBJ || st_home[h.type] >= 2u)
++        return -1;
++    obj = h.type;
++    loc = st_find(obj, &h, 1);
++    return loc >= 0 && st_sector(obj, (uint32_t)loc) == st_spare[k] ? (int)obj : -1;
++}
++
++/* an object that is away goes home: its current copy again, at home, above every seq (st_buf is used). 0: done
++ * or was at home */
++static int st_go_home(uint32_t obj)
++{
++    st_hdr_t h;
++    int cur = st_find(obj, &h, 0);
++    return cur > 0 ? st_put(obj, h.len, 0, st_top(obj) + 1u) : 0;
++}
++
++/* the place the object's next save goes to, *seq the seq it gets. A plain pair: the copy that is not current. With
++ * a home: away (or none yet) -> home; at home -> a free spare, the other half of its own pair first, then from the
++ * last; none free: the object in one goes home first (one that is not in its own pair, if any). st_buf is used:
++ * call before filling it. < 0: a flash error */
++static int st_next(uint32_t obj, uint32_t *seq)
++{
++    st_hdr_t h;
++    uint32_t i, k, own = ST_NSPARE;
++    int cur = st_find(obj, &h, 1), rc;
++    *seq = st_top(obj) + 1u;
++    if (cur != 0)
++        return 0;
++    if (st_home[obj] >= 2u)
++        return 1;
++    for (k = 0; k < ST_NSPARE; k++)
++        if (st_spare[k] == st_sector(obj, 1u))
++            own = k;
++    for (;;) {
++        int u, e = -1, away = 0;
++        for (i = 0; i <= ST_NSPARE; i++) {
++            k = i ? ST_NSPARE - i : own;
++            if (k >= ST_NSPARE || (i && k == own))
++                continue;
++            if ((u = st_spare_user(k)) < 0)
++                return (int)(2u + k);
++            if (e < 0 || (!away && st_sector((uint32_t)u, 1u) != st_spare[k])) {
++                away = st_sector((uint32_t)u, 1u) != st_spare[k];
++                e = u;
++            }
++        }
++        if (e < 0)
++            return -8;                                 /* (no spares at all) */
++        if ((rc = st_go_home((uint32_t)e)) != 0)
++            return rc;
++    }
++}
++
++/* one step of the tidying: an object away from home (in a spare that is not its own pair's, or in the half of its
++ * pair that is not a spare: an older firmware's save) goes home. 1: one went (call again); 0: all are where they
++ * belong; < 0: a flash error. st_buf is used */
++static int st_tidy(void)
++{
++    uint32_t obj, k;
++    st_hdr_t h;
++    for (obj = 0; obj < OBJ_NOBJ; obj++)
++        if (st_away >> obj & 1u) {
++            int cur = st_home[obj] < 2u ? st_find(obj, &h, 0) : 0, rc;
++            for (k = 0; cur == 1 && k < ST_NSPARE; k++)
++                if (st_spare[k] == st_sector(obj, 1u))
++                    cur = 0;                           /* in its own pair's spare: A/B as ever */
++            if (cur > 0)
++                return (rc = st_put(obj, h.len, 0, st_top(obj) + 1u)) != 0 ? rc : 1;
++            st_away &= ~(1u << obj);
++        }
+     return 0;
+ }
++
++static int st_save(uint32_t obj, const void *src, uint32_t len)
++{
++    uint32_t off, seq;
++    int loc;
++    if (len > ST_PAYLOAD_MAX)
++        return -1;
++    if ((loc = st_next(obj, &seq)) < 0)
++        return loc;
++    for (off = 0; off < len; off++)
++        st_buf[off] = ((const uint8_t *)src)[off];    /* the driver wants RAM sources */
++    return st_put(obj, len, (uint32_t)loc, seq);
++}
++
++/* OGS: bytes [off, off + n) of the object from src (RAM), the object len bytes long: a shorter (or absent) one grows
++ * with zeros, a longer one is cut. The rest comes from the current copy, through st_buf: no buffer of the caller's */
++static int st_patch(uint32_t obj, uint32_t len, uint32_t off, const void *src, uint32_t n)
++{
++    uint32_t i, have, seq;
++    int cur, loc;
++    st_hdr_t h;
++    if (len > ST_PAYLOAD_MAX || off > len || n > len - off)
++        return -1;
++    if ((loc = st_next(obj, &seq)) < 0)
++        return loc;
++    cur = st_find(obj, &h, 0);                        /* (its payload is in st_buf) */
++    have = cur < 0 ? 0u : h.len;
++    for (i = have; i < len; i++)
++        st_buf[i] = 0;
++    for (i = 0; i < n; i++)
++        st_buf[off + i] = ((const uint8_t *)src)[i];
++    return st_put(obj, len, (uint32_t)loc, seq);
++}
++#endif
 diff --git a/device/sys_text.c b/device/sys_text.c
 index 7f5e015..b4d01a3 100644
 --- a/device/sys_text.c
@@ -1467,10 +2564,10 @@ index 7f5e015..b4d01a3 100644
 +static __attribute__((noinline)) void sys_line(uint32_t y, const char *s, uint16_t c) { sys_box(0, y, 240, SYS_S, s, c, 1); }
 +static __attribute__((noinline)) void sys_clear(void) { lcd_fill(0, 0, 240, 240, C_BLACK); }   /* (OGS 2.2.0) the screen black */
 diff --git a/device/unity.c b/device/unity.c
-index 512374b..4fc85c9 100644
+index 512374b..31b8434 100644
 --- a/device/unity.c
 +++ b/device/unity.c
-@@ -27,6 +27,8 @@
+@@ -27,19 +27,36 @@
   *   FM1B_BACKUP 0           backup and restore of the app's objects over USB (fm1.toml backup = true: backup.c)
   *   FM1B_CPU2 0             the second core (fm1.toml cpu2 = true: cpu2.c, felucca-bsp's fm1_cpu1.h) */
  #include <stdint.h>
@@ -1478,8 +2575,40 @@ index 512374b..4fc85c9 100644
 +                                          * keep theirs inlined); the update loader inlines it as before */
  #include "plat.h"
  #include "app.h"                  /* first: the scan's hooks below may call the app */
++#ifdef APP_PERF                   /* (OGS 2.3, E0) the app's measurement build (device/perf.c): the second core's jobs measured
++                                   * (felucca-bsp's fm1_cpu1.h), the calibration's RAM loop (fm1_perf.h), the cache RAM tried at
++                                   * a start (fm1_cache_ram.h) */
++#define FM1_CPU1_PERF 1
++#define FM1_PERF_CAL 1
++#endif
++
  #ifdef APP_TOUCH
-@@ -53,6 +55,10 @@
+ #include "touch.h"                /* velocity and pressure from the keys (lib/touch.c) */
+ #endif
++#ifdef APP_RES_OK
++/* OGS (2.3, plat.h plat_app_stop): the app is called no more — not from the audio interrupt, the tick or the scan (an app
++ * about to erase its own files in the flash: code or data of its that an interrupt would walk into) */
++static volatile uint8_t app_off;
++#define APP_ON (!app_off)
++#else
++#define APP_ON 1
++#endif
+ #ifdef APP_KEY_SENSE              /* the keys' readings (plat_sense) to the app, by key: 0..26 */
+ #define FM1_KEY_OF(col, rowbit) ((uint32_t)FM1_KEYMAP[rowbit][col] - 14u)
+ #define FM1_INPUT_ANALOG(col, rowbit, v, driven) \
+-    (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_sample(FM1_KEY_OF(col, rowbit), (v), fm1_ticks(), (int)(driven)) : (void)0)
+-#define FM1_INPUT_DRIVE(col, rowbit) (FM1_KEYMAP[rowbit][col] >= 14 && app_key_drive(FM1_KEY_OF(col, rowbit)))
++    (APP_ON && FM1_KEYMAP[rowbit][col] >= 14 ? app_key_sample(FM1_KEY_OF(col, rowbit), (v), fm1_ticks(), (int)(driven)) : (void)0)
++#define FM1_INPUT_DRIVE(col, rowbit) (APP_ON && FM1_KEYMAP[rowbit][col] >= 14 && app_key_drive(FM1_KEY_OF(col, rowbit)))
+ #define FM1_INPUT_PROBE(col, rowbit, v, pressed) \
+-    (FM1_KEYMAP[rowbit][col] >= 14 ? app_key_probe(FM1_KEY_OF(col, rowbit), (v), (pressed)) : (void)0)
+-#define FM1_INPUT_LED_OK(col, rowbit) (FM1_KEYMAP[rowbit][col] < 14 || app_key_led_ok(FM1_KEY_OF(col, rowbit)))
++    (APP_ON && FM1_KEYMAP[rowbit][col] >= 14 ? app_key_probe(FM1_KEY_OF(col, rowbit), (v), (pressed)) : (void)0)
++#define FM1_INPUT_LED_OK(col, rowbit) (!APP_ON || FM1_KEYMAP[rowbit][col] < 14 || app_key_led_ok(FM1_KEY_OF(col, rowbit)))
+ #endif
+ #include "fm1_time.h"
+ #include "fm1_sys.h"
+@@ -53,9 +70,16 @@
  #if FM1B_WIFI
  #define FL_UID 1                          /* the flash's unique ID: the WiFi MAC (plat_chip_uid) */
  #endif
@@ -1490,7 +2619,13 @@ index 512374b..4fc85c9 100644
  #include "fm1_flash.h"
  #include "fm1_xip.h"
  #include "fm1_perf.h"
-@@ -112,6 +118,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
++#if defined(APP_PERF) || defined(APP_CRAM)
++#include "fm1_cache_ram.h"        /* (OGS 2.3, E0) device/perf.c; (OGS 3.0.0, E1) every start: plat_cram */
++#endif
+ #include "fm1_clock.h"
+ 
+ #include "libc.c"
+@@ -112,6 +136,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
  #endif
  #define FELUCCA_MIRROR FM1B_MIRROR /* usb.c's ring for mirror.c's frames */
  #define SXQ 128u                  /* the SysEx send ring, in packets: a whole screen-reader SAY (ANN_MAX + 9 bytes) */
@@ -1500,7 +2635,7 @@ index 512374b..4fc85c9 100644
  #include "usb.c"
  #ifndef FM1B_TRS
  #define FM1B_TRS 1
-@@ -121,6 +130,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
+@@ -121,6 +148,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
  #endif
  
  static uint8_t flash_ok;          /* JEDEC id matched at boot */
@@ -1508,7 +2643,7 @@ index 512374b..4fc85c9 100644
  #if FM1B_WIFI
  static uint8_t flash_uid[16];     /* the flash's factory unique ID (plat_chip_uid), read at boot */
  #endif
-@@ -140,20 +150,82 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
+@@ -140,20 +168,82 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
      }
      return 0;
  }
@@ -1572,7 +2707,7 @@ index 512374b..4fc85c9 100644
 +        soft_end(f);
 +    }
 +    return rc;
-+}
+ }
 +static int soft_write(uint32_t off, const void *src, uint32_t n)
 +{
 +    const uint8_t *p = src;
@@ -1592,7 +2727,7 @@ index 512374b..4fc85c9 100644
 +        n -= chunk;
 +    }
 +    return 0;
- }
++}
 +/* OGS: store objects in the XDATA1 window too (app.h APP_STORE_MAP: 0xF8000, 0xFA000); plat_store_view reads them in
 + * place as any other (PLAT_DATA_OK covers the window) */
 +#define ST_RANGE_OK(off, n) (FL_STORE_OK(off, n) || FL_IN(off, n, FL_XDATA1_LO, FL_XDATA1_HI))
@@ -1601,7 +2736,7 @@ index 512374b..4fc85c9 100644
  #include "storage.c"
  
  struct bootguard_s { uint32_t magic, failed, pending; };
-@@ -180,13 +252,14 @@ static int ota_fread(uint32_t off, void *p, uint32_t n) { return st_read(off, p,
+@@ -180,13 +270,14 @@ static int ota_fread(uint32_t off, void *p, uint32_t n) { return st_read(off, p,
  static void ota_show(uint32_t step, int32_t code)
  {
      static const char *const STEP[] = {"", "PACKAGE", "CHECK HEAD", "LOADER", "CONFIRM", "RESTART"};
@@ -1620,7 +2755,7 @@ index 512374b..4fc85c9 100644
      fm1_delay_ms(1500);
  }
  static void radio_clean_exit(void);
-@@ -284,10 +357,11 @@ static int rs_note(uint32_t addr)                   /* (past the question: no se
+@@ -284,10 +375,11 @@ static int rs_note(uint32_t addr)                   /* (past the question: no se
  static int rs_playing(void) { return app_backup_playing() != 0; }
  static void rs_screen(const char *a, const char *b)
  {
@@ -1635,13 +2770,28 @@ index 512374b..4fc85c9 100644
  }
  static void rs_begin(void)                          /* a backup is coming: patient now (5 s a read, 2 min in all) */
  {
-@@ -307,15 +381,15 @@ static void rs_show(uint32_t pct)
+@@ -299,6 +391,9 @@ static void rs_show(uint32_t pct)
+ {
+     char b[8];
+     uint32_t i = 0;
++#ifdef APP_STORE_HOME
++    fm1_wdt_feed();                                 /* (OGS 2.3: the tidying at a restore's end, a run of erases) */
++#endif
+     if (pct >= 100u)
+         b[i++] = '1';
+     if (pct >= 10u)
+@@ -306,16 +401,20 @@ static void rs_show(uint32_t pct)
+     b[i++] = (char)('0' + pct % 10u);
      b[i++] = '%';
      b[i] = 0;
++#ifdef APP_STORE_HOME
++    if (!pct || pct == 50u)                         /* (OGS 2.3: the second pass starts at 50, after the question) */
++#else
      if (!pct)
 -        lcd_fill(0, 0, 240, 240, C_BLACK);
 -    sys_box(0, 92, 240, SYS_S, "RESTORE", C_WHITE, 1);
 -    sys_box(0, 124, 240, SYS_S, b, C_HI, 1);
++#endif
 +        sys_clear();
 +    sys_line(92, "RESTORE", C_WHITE);
 +    sys_line(124, b, C_HI);
@@ -1655,11 +2805,35 @@ index 512374b..4fc85c9 100644
      ann_say("Restore from USB? It " APP_BACKUP_WHAT ". SEL: yes. HOME: no.", 0, ANN_NOW | ANN_KEEP);
      while (fm1_ms - t0 < 60000u) {
          uint32_t b = plat_buttons() & ~mirror_in_buttons() & ~remote.btn, down = b & ~was;
+@@ -353,4 +452,8 @@ static void bu_hold(int on) { app_backup_hold(on); }
+ #include "btdev.c"                /* Bluetooth MIDI devices for an app's page (lib/btdev.h) */
+ #endif
+ #include "app.c"
++#ifdef APP_PERF
++#include "perf.c"                 /* (OGS 2.3, E0) the measurement build's platform part: plat_perf_* (fm1_cstart calls it) */
++#endif
+ #include "main_fm1.c"
++
 diff --git a/host/plat_host.c b/host/plat_host.c
-index 85620fd..f3a3e8a 100644
+index 85620fd..2540cc0 100644
 --- a/host/plat_host.c
 +++ b/host/plat_host.c
-@@ -168,7 +168,11 @@ int32_t plat_enc(int role)
+@@ -44,6 +44,14 @@
+  *   restore FILE                 (FM1B_BACKUP) a backup put back as the device does once SEL answers its question:
+  *                                checked whole, every object replaced, everything reloaded; refused while playing
+  *                                (STOP FIRST) or when damaged: nothing changes (expect restore_rc: 0, 10 playing)
++ *   restore FILE N               (OGS 2.3) the same, cut short after N objects were replaced, as a cable pulled out
++ *                                in the second pass of device/backup.c's restore with APP_STORE_HOME: the first N
++ *                                objects are the backup's, the rest as they were (restore_rc 13; plat_restore_torn
++ *                                answers 1 until a whole restore)
++ *   restore_torn N               (OGS 2.3) plat_restore_torn's answer set (1: as after a power loss in that pass)
++ *   store_away N                 (OGS 2.3) plat_store_away answers 1 for N steps of the tidying (N - 1 objects go home,
++ *                                the Nth step finds all at home); expect store_tidies: the steps the app asked for
++ *   store_tidy_rc N              (OGS 2.3) plat_store_tidy answers N while N < 0 (a flash error)
+  *   backup_damage FILE           (FM1B_BACKUP) a byte of a backup file changed (at its middle)
+  * FILE "out:NAME" for backup, restore, backup_damage and mirror: NAME in OUTDIR (fbdump: always there).
+  * NAME_host --serve [OUTDIR] (FM1B_MIRROR): driven over stdin by a tool, as an FM-1 over USB:
+@@ -168,7 +176,11 @@ int32_t plat_enc(int role)
          mirror_enc(role, v);
      return v;
  }
@@ -1672,7 +2846,22 @@ index 85620fd..f3a3e8a 100644
  int plat_battery(void) { return 3; }   /* (the host and the emulator: full) */
  /* the lights ("leds"): bright, and dim (glow 0: none); PLAY's green counts as PLAY */
  void plat_lights(uint32_t b, uint32_t k, uint32_t db, uint32_t dk, int glow)
-@@ -546,6 +550,7 @@ int plat_store_size(uint32_t obj)
+@@ -477,12 +489,14 @@ const uint8_t *plat_data(uint32_t off)
+     data_init();
+     return PLAT_DATA_OK(off, 1u) ? &data_area[off - DATA_BASE] : 0;
+ }
++static int sim_erases;                    /* OGS (2.3, miejsce M4): plat_data_erase calls that erased (expect data_erases) */
+ int plat_data_erase(uint32_t off)
+ {
+     data_init();
+     if ((off & 0xFFFu) || !PLAT_DATA_OK(off, 0x1000u))
+         return -1;
+     memset(&data_area[off - DATA_BASE], 0xFF, 0x1000u);
++    sim_erases++;
+     return 0;
+ }
+ int plat_data_write(uint32_t off, const void *src, uint32_t n)
+@@ -546,6 +560,7 @@ int plat_store_size(uint32_t obj)
      store_ready();
      return obj >= OBJ_NOBJ || store_len[obj] <= 0 ? -1 : store_len[obj];
  }
@@ -1680,7 +2869,7 @@ index 85620fd..f3a3e8a 100644
  int plat_store_save(uint32_t obj, const void *src, uint32_t len)
  {
      store_ready();
-@@ -557,6 +562,29 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
+@@ -557,9 +572,66 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
      store_writes++;
      return 0;
  }
@@ -1707,10 +2896,104 @@ index 85620fd..f3a3e8a 100644
 +    store_writes++;
 +    return 0;
 +}
++/* OGS (2.3, plat.h): no sectors here, no object is ever away from home. The script's store_away N puts the app's side
++ * to the test: the flag is up for N steps of the tidying (N - 1 objects go home, the Nth step finds all at home and
++ * drops the flag); store_tidy_rc N (N < 0): a step fails. store_tidies: the steps the app asked for */
++static int sim_away, sim_tidy_rc;
++static uint32_t store_tidies;
++int plat_store_tidy(void)
++{
++    store_tidies++;
++    if (sim_tidy_rc < 0)
++        return sim_tidy_rc;
++    if (sim_away > 1) {
++        sim_away--;
++        return 1;
++    }
++    sim_away = 0;
++    return 0;
++}
++int plat_store_away(void) { return sim_away > 0; }
++static int sim_torn;                      /* (the script's restore FILE N, restore_torn N) */
++int plat_restore_torn(void) { return sim_torn; }
++void plat_restore_forget(void) { sim_torn = 0; }
++static int sim_await;                     /* plat_await_install was called (expect await_install) */
++void plat_await_install(void) { sim_await = 1; }   /* (the device never returns: the app treats what follows as dead code) */
++static int sim_stop = -1;                 /* OGS (2.3, miejsce M4) plat_app_stop was called: how many sectors of the data area
++                                           * the app had erased by then (expect app_stop; -1: not called). The device calls
++                                           * the app no more after it; this machine goes on, for the tests that follow */
++void plat_app_stop(void)
++{
++    if (sim_stop < 0)
++        sim_stop = sim_erases;
++}
++const uint8_t *plat_res(uint32_t off) { return plat_data(off); }
  
  static uint32_t cpu_pct;
  uint32_t plat_cpu_pct(void) { return cpu_pct; }
-@@ -957,9 +985,9 @@ static void run_ms(uint32_t ms)
++void plat_audio_pause(void) {}                     /* (OGS 2.3, C4) plat.h: the host renders blocks on demand */
++void plat_audio_resume(uint32_t frames, int32_t *mem) { (void)frames; (void)mem; }
+ uint32_t plat_xruns(void) { return 0; }
+ uint32_t plat_ticks24(void)                     /* the host's monotonic clock, at the device's rate */
+ {
+@@ -569,7 +641,26 @@ uint32_t plat_ticks24(void)                     /* the host's monotonic clock, a
+            (uint32_t)t.tv_nsec % 1000u * PLAT_TICKS_PER_US / 1000u;
+ }
+ 
++/* (OGS 2.3, E0) a measurement build's tools (plat.h plat_perf_*): no counters here, nothing switched */
++uint32_t plat_perf_on(int on) { (void)on; return 0; }
++void plat_perf_read(uint32_t core, uint32_t out[4]) { (void)core; out[0] = out[1] = out[2] = out[3] = 0; }
++uint32_t plat_perf_job(uint32_t i) { (void)i; return 0; }
++void plat_perf_jobs_zero(void) {}
++void plat_perf_jobs_on(int on) { (void)on; }
++const uint32_t *plat_perf_boot(void) { static const uint32_t z[16]; return z; }
++void plat_perf_cal(uint32_t out[24]) { uint32_t i; for (i = 0; i < 24u; i++) out[i] = 0; }
++int plat_perf_ways(uint32_t w) { (void)w; return -1; }
++volatile uint32_t *plat_perf_cr(uint32_t *words) { *words = 0; return 0; }
++#ifdef APP_CRAM                   /* (OGS 3.0.0, E1) the memory an FM1 gives when its test passes: an ordinary buffer here */
++static uint32_t host_cram[APP_CRAM * 1024u];
++void *plat_cram(uint32_t *bytes) { *bytes = (uint32_t)sizeof host_cram; return host_cram; }
++#else
++void *plat_cram(uint32_t *bytes) { *bytes = 0; return 0; }
++#endif
++
++
+ #if FM1B_CPU2 && !defined(APP_HOST_CPU2)
++
+ /* the second core, simulated: a job runs at once, in order (the same sums as the device's split) */
+ static int cpu2_on;
+ int plat_cpu2_set(int on) { cpu2_on = on; return 0; }
+@@ -749,6 +840,7 @@ static int sim_backup(const char *path)
+     fclose(f);
+     return 0;
+ }
++static int sim_part = -1;                         /* restore FILE N: cut short after N objects (-1: whole) */
+ static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10 playing, 3 the head, 4..6 damaged */
+ {
+     size_t n, pos = 16;
+@@ -775,16 +867,19 @@ static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10
+     if (pos + 4 != n || sim_rd32(sim_img + pos) != sim_crc32(0, sim_img, pos))
+         return 6;
+     pos = 16;
+-    for (int i = 0; i < SIM_NOBJ; i++) {
++    for (int i = 0; i < SIM_NOBJ && (sim_part < 0 || i < sim_part); i++) {
+         const uint8_t *r = sim_img + pos;
+         uint32_t o = sim_objs[i], len = r[2] | r[3] << 8;
+         memcpy(store[o], r + 8, len);
+         store_len[o] = len ? (int)len : -1;       /* (an empty object: none, as storage.c's st_load) */
+         pos += 8 + len;
+     }
++    if (sim_part == 0)
++        return 2;                                 /* (cut before anything was replaced: nothing changed) */
++    sim_torn = sim_part > 0;
+     app_panic();
+     app_backup_restored();
+-    return 0;
++    return sim_part > 0 ? 13 : 0;
+ }
+ #endif
+ 
+@@ -957,9 +1052,9 @@ static void run_ms(uint32_t ms)
  #endif
          while (audio_due_ms <= (double)now_ms) {      /* APP_BLOCK-frame blocks, as the device renders them */
              double t0 = now_ns(), dt;
@@ -1722,7 +3005,26 @@ index 85620fd..f3a3e8a 100644
                  for (k = 0; k < 2u * APP_BLOCK; k++)
                      blk[k] = (int32_t)((float)blk[k] * g);
              }
-@@ -1339,6 +1367,7 @@ int main(int argc, char **argv)
+@@ -1068,6 +1163,18 @@ static int expect(const char *what, const char *val)
+         got = (int)store_writes;
+     else if (!strcmp(what, "store_tries"))
+         got = (int)store_tries;
++    else if (!strcmp(what, "restore_torn"))         /* OGS (2.3): plat_restore_torn's answer */
++        got = sim_torn;
++    else if (!strcmp(what, "store_tidies"))         /* OGS (2.3): the app's calls of plat_store_tidy */
++        got = (int)store_tidies;
++    else if (!strcmp(what, "store_away"))           /* OGS (2.3): plat_store_away's answer */
++        got = sim_away > 0;
++    else if (!strcmp(what, "await_install"))        /* OGS (2.3): the app called plat_await_install */
++        got = sim_await;
++    else if (!strcmp(what, "app_stop"))             /* OGS (2.3, miejsce M4): plat_app_stop: the erases before it (-1: not called) */
++        got = sim_stop;
++    else if (!strcmp(what, "data_erases"))
++        got = sim_erases;
+ #if FM1B_BACKUP
+     else if (!strcmp(what, "restore_rc"))
+         got = restore_rc;
+@@ -1339,6 +1446,7 @@ int main(int argc, char **argv)
              plat_host_exact = 0;
          } else if (!strcmp(cmd, "master")) {
              master = (uint32_t)atoi(a);
@@ -1730,8 +3032,29 @@ index 85620fd..f3a3e8a 100644
              run_ms(40);                         /* as the device's smoothing settles */
          } else if (!strcmp(cmd, "midi")) {
              int dev = !strcmp(a, "BLE-DEV"), p = dev ? PORT_BLE : find_name(PORT_N, NPORTS, a);
+@@ -1467,6 +1575,12 @@ int main(int argc, char **argv)
+             fclose(f);
+         } else if (!strcmp(cmd, "flash_fail")) {
+             store_fail = atoi(a);
++        } else if (!strcmp(cmd, "restore_torn")) {
++            sim_torn = atoi(a);
++        } else if (!strcmp(cmd, "store_away")) {      /* OGS (2.3): the tidying's flag, for N steps */
++            sim_away = atoi(a);
++        } else if (!strcmp(cmd, "store_tidy_rc")) {   /* OGS (2.3): a step of the tidying fails (N < 0) */
++            sim_tidy_rc = atoi(a);
+         } else if (!strcmp(cmd, "clock")) {           /* clock N [MS]: N MIDI clocks in (F8), MS apart (default 21) */
+             int n = atoi(a), gap = b[0] ? atoi(b) : 21;
+             for (; n > 0; n--) {
+@@ -1518,6 +1632,7 @@ int main(int argc, char **argv)
+                     return 2;
+                 }
+             } else {                                  /* (the device's message after it: main_fm1.c usb_cmd) */
++                sim_part = b[0] ? atoi(b) : -1;
+                 restore_rc = sim_restore(out);
+                 app_say(restore_rc == 10 ? "STOP FIRST" : "RESTORE FROM USB",
+                         !restore_rc ? "RESTORED" : restore_rc == 10 ? "then restore" : "NOT RESTORED");
 diff --git a/include/plat.h b/include/plat.h
-index 2140404..c496742 100644
+index 2140404..7d9e87f 100644
 --- a/include/plat.h
 +++ b/include/plat.h
 @@ -34,7 +34,10 @@ uint32_t plat_ms(void);
@@ -1745,7 +3068,7 @@ index 2140404..c496742 100644
  int plat_battery(void);                /* the battery: 0 (empty) .. 3 (full), 4 a USB host powers the FM-1, -1 not read
                                          * yet (the keys' readings own the converter: APP_KEY_SENSE) */
  
-@@ -200,6 +203,12 @@ int plat_store_size(uint32_t obj);                           /* its length in by
+@@ -200,6 +203,39 @@ int plat_store_size(uint32_t obj);                           /* its length in by
                                                                 * wants it whole or not at all checks it first) */
  int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
  #define PLAT_STORE_MAX 3840u           /* bytes per object */
@@ -1755,10 +3078,100 @@ index 2140404..c496742 100644
 +/* OGS: part of an object rewritten without the whole in RAM: bytes [off, off + n) from src (RAM), the object made len
 + * bytes long (a shorter or absent one grows with zeros). One save, as plat_store_save; 0 = ok */
 +int plat_store_patch(uint32_t obj, uint32_t len, uint32_t off, const void *src, uint32_t n);
++/* OGS (2.3), an app with APP_STORE_HOME / APP_STORE_SPARE (device/storage.c: an object with a home keeps one sector of
++ * its A/B pair, the other half holds the app's read-only data, written by the update loader; a few spares are shared):
++ * one step of the tidying, an object that is away from home goes back (a save, as long as any: in a quiet moment).
++ * 1: one went, call again; 0: all are home; < 0: a flash error. The platform tidies to the end at each start and
++ * before an update. A plat_store_view pointer does not outlive it */
++int plat_store_tidy(void);
++int plat_store_away(void);             /* 1: an object may be away from home (a save since the last tidying): a step of
++                                        * plat_store_tidy may write the flash; 0: it would do nothing */
++/* OGS (2.3), APP_STORE_HOME with backup: 1 while a restore that was cut short while it wrote stands (part of the
++ * objects are the backup's, the rest as they were, each one whole): until a restore runs to its end, an update or a
++ * wipe of the update's staging area (0xE1000) */
++int plat_restore_torn(void);
++void plat_restore_forget(void);        /* that state forgotten (the app reset everything to the factory's) */
++/* OGS (2.3), an app with APP_RES_OK (read-only files in the flash outside the image: fm1.toml resources, written by the
++ * update loader): uint32_t app_res_ok(void) is asked before app_init; 0: the files are not there or not this build's, the
++ * app is not started: a screen says the install is not complete, USB is on for the installer (as safe mode).
++ * plat_await_install: the same from the running app, once it erased them itself (before another firmware's install);
++ * never returns. plat_res: plat_data for those files, which answers also on a flash part this firmware does not know
++ * (nothing is saved there, the app runs from RAM: its files are read all the same) */
++void plat_await_install(void);
++/* (miejsce M4) Before the app erases files of its own that hold code (or data its render reads): the app is silenced
++ * (app_panic) and called no more from an interrupt — the render gives silence, no tick, no key hooks, no app_yield.
++ * The caller goes on in the main loop (erases, answers the host) and ends in plat_await_install. An app's files may
++ * hold code: app_res_ok then answers the flash offset where the last file with code ends (above 1; 1: no code there,
++ * 0: the files are not this build's) and the platform lets the program counter up to it, after the sums and not before */
++void plat_app_stop(void);
++const uint8_t *plat_res(uint32_t off);
  /* The objects are the app's (app.h): an enum that includes OBJ_PANEL (the panel calibration, the platform's) and
   * ends with OBJ_NOBJ, and APP_STORE_MAP, each object's flash offset: two 4 KiB sectors (A/B) from there, inside the
   * data area (0x97000..0xDFFFF) or Felucca's settings sector pair at 0xFC000. An object's number is written in its
-@@ -254,6 +263,9 @@ uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone,
+@@ -209,6 +245,14 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
+ uint32_t plat_cpu_pct(void);
+ uint32_t plat_xruns(void);
+ 
++/* (OGS 2.3, C4) the output's buffer while running, main loop only: plat_audio_pause stops the audio (no app_render until
++ * plat_audio_resume; fade the output first), then plat_audio_resume(frames, mem) starts it again with halves of frames (a
++ * multiple of the render's block, up to 32767) in mem: 2 x frames x 2 int32, 4-byte aligned, the app's until the next
++ * resume. frames = the block or mem = 0: the platform's own buffer, as from the start. The host: nothing to switch (its
++ * output is the render's blocks) */
++void plat_audio_pause(void);
++void plat_audio_resume(uint32_t frames, int32_t *mem);
++
+ /* a free-running count of PLAT_TICKS_PER_US ticks a microsecond, for timing spans shorter than plat_ms can: a part of
+  * the render, say. Device: TIMER4, from the 24 MHz crystal (one register read); host: its monotonic clock, at the same
+  * rate. No lock and no state, so the audio interrupt and the tick may call it too. It wraps every 2^32 ticks (179 s):
+@@ -216,6 +260,47 @@ uint32_t plat_xruns(void);
+ #define PLAT_TICKS_PER_US 24u
+ uint32_t plat_ticks24(void);
+ 
++/* (OGS 2.3, E0) A measurement build's tools (the app's app.h defines APP_PERF; device/perf.c; host: zeros, nothing
++ * switched). Not in a release: nothing here runs without the app's command, and without APP_PERF none of it is built.
++ *   plat_perf_on(m)         the counters of exactly the cores in m on (bit 0 core 0: DBG_CON bits 0-2; bit 1 core 1: bits
++ *                           8-10; felucca-bsp's fm1_perf.h fm1_perf_set), the others off; 0: all off, whatever a reset or a
++ *                           crash left. Main loop. Bit 0 / 1: core 0's / 1's cycle count moves
++ *   plat_perf_read(c, o)    core c's counts: o[0] cycles, o[1..3] IF / RD / WR stalls (low words: a difference wraps at
++ *                           2^32, 11.9 s). Any context, either core
++ *   plat_perf_job(i)        the second core's jobs as it measured them (while plat_perf_jobs_on(1)): word i of 8 rows {fn,
++ *                           runs, cycles, IF, RD, WR}; plat_perf_jobs_zero clears them
++ *   plat_perf_boot()        16 words from the start: 0 C0_CON, 1 C1_CON, 2 CACHE_CON, 3 DCACHE_WAY, 4 ICACHE_WAY, 5 DBG_CON,
++ *                           6 DBG_EN, 7 SFC_CON, 8 SFC_BAUD; 9 the RAM code's unpacking (ticks); 10 the start before's cache
++ *                           RAM try (ways, 1 + status << 8 (0: it never ended), 1 << 16: there was one); 11 this start's
++ *                           (ways, status << 8: 1 ready, 2 the cache never idled, 3 masks not taken, 4 the test failed; masks
++ *                           back << 16: 1 asked, 2 written, 4 read back as kept); 12-15 the data / instruction masks after, the first failing address, the data mask before
++ *   plat_perf_cal(o)        a calibration, 24 words (device/perf.c); interrupts off a few ms: nothing playing
++ *   plat_perf_ways(w)       the next start with w (0..7) data-cache ways as RAM, once (felucca-bsp's fm1_cache_ram.h;
++ *                           nothing placed there), then a restart now, the counters off first; 0: the masks as the first
++ *                           try since power-on found them, if they differ; -1: not now (the first 35 s)
++ *   plat_perf_cr(&words)    that memory in this start, for the app's tests (main loop and the audio interrupt only): its
++ *                           start and words, 0: none (not asked for, or its test failed) */
++uint32_t plat_perf_on(int on);
++void plat_perf_read(uint32_t core, uint32_t out[4]);
++uint32_t plat_perf_job(uint32_t i);
++void plat_perf_jobs_zero(void);
++void plat_perf_jobs_on(int on);
++const uint32_t *plat_perf_boot(void);
++void plat_perf_cal(uint32_t out[24]);
++int plat_perf_ways(uint32_t w);
++volatile uint32_t *plat_perf_cr(uint32_t *words);
++
++/* (OGS 3.0.0, E1) Extra RAM: the app's app.h defines APP_CRAM n (1..7) and every start (not safe mode; not a measurement
++ * build: APP_PERF keeps its own tries) gives n of the 8 data-cache ways as RAM (felucca-bsp's fm1_cache_ram.h: tested and
++ * zeroed before the second core, the interrupts and the app). plat_cram(&bytes): its start and size; 0 (bytes 0) when there
++ * is none: the test failed, safe mode, a measurement build, no APP_CRAM. Host and web: an ordinary zeroed buffer of the same
++ * size, so the app lays out its memory as on an FM1 where the test passed. The main loop and core 0's audio interrupt only:
++ * not the second core (its access isn't measured), never DMA (the hardware can't). (OGS 3.0.0, R5b) A flash write's source:
++ * measured on an FM1 2026-12-11 at 4, 6 and 7 ways (8 of 8 writes read back right) */
++void *plat_cram(uint32_t *bytes);
++
++
++
+ /* The second core (fm1.toml cpu2 = true: FM1B_CPU2; felucca-bsp's chip/fm1_cpu1.h, Melodee's): a worker for a part of
+  * the render. Start it in app_init (the one time it may start: at power-on, before the audio and the timers); the
+  * render hands it a job, does its own share, then waits for it. One job at a time. A failure (it misread a job, it
+@@ -254,6 +339,9 @@ uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone,
   *                   from the scan's interrupt
   *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB the platform does not take
   *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
@@ -1791,11 +3204,243 @@ index 82c69b3..56ce6c2 100644
      sn_cfg.d_ceil = TOUCH_LIGHT;
      sn_cfg.d_floor = TOUCH_FIRM;
      sn_cfg.d_at_range = 64;
+diff --git a/tests/backup_page_test.mjs b/tests/backup_page_test.mjs
+index 667578a..e2ccd40 100644
+--- a/tests/backup_page_test.mjs
++++ b/tests/backup_page_test.mjs
+@@ -8,7 +8,13 @@
+ //  2. against a simulated FM-1 in JS (backup.c's 128-byte frames and end frame, restore_rx()'s reads: the head, each
+ //     record, its payload in 512s, the tail, the question, the result) on the device's own image (tests/backup_test.c):
+ //     a backup byte for byte, a restore byte for byte, STOP FIRST, HOME, a damaged file, an older version's and
+-//     another firmware's (nothing sent), another firmware on the FM-1, an FM-1 that stops asking, a lost frame.
++//     another firmware's (nothing sent), another firmware on the FM-1, an FM-1 that stops asking, a lost frame;
++//     (OGS 2.3) a firmware that writes in a second pass (the file read once more after SEL), cut short there (code 13),
++//     silent there;
++//  3. (OGS 2.3) the page's own buttons on a stand-in document, against that simulated FM-1 behind Web MIDI ports: Back
++//     up (the file downloaded), Restore (first what the FM-1 holds into the downloads, then the restore; playing:
++//     STOP FIRST with nothing sent; cut short while it wrote: HALF RESTORED said; the FM-1's state cannot be saved:
++//     asked, no = nothing sent, yes = restored).
+ // (From Polly's.)
+ //   node tests/backup_page_test.mjs TRANSCRIPT.json
+ import fs from "fs";
+@@ -88,7 +94,8 @@ function devFrame(cmd, body) {                                  // backup.c's bu
+ }
+ class FakeFM1 {                                                // its app's magic, version, count: its image's
+   constructor(image, o = {}) {
+-    Object.assign(this, { image, identity: "FM-1_1100", playing: false, answer: true, stallAfter: null, dropFrame: null }, o);
++    Object.assign(this, { image, identity: "FM-1_1100", playing: false, answer: true, stallAfter: null, dropFrame: null,
++                          twoPass: false, cutAfter: null, stallWrite: null }, o);   // (OGS 2.3: the second pass, below)
+     this.magic = Buffer.from(image.subarray(0, 4)).toString("latin1"); this.version = image[4] | image[5] << 8; this.nobj = image[6] | image[7] << 8;
+     this.req = null; this.asked = 0; this.reads = 0; this.q = []; this.lost = false;
+   }
+@@ -103,7 +110,7 @@ class FakeFM1 {                                                // its app's magi
+       if (n === this.dropFrame) continue;
+       this.q.push(devFrame(PB.BU_REQ, [...le32(off), ...this.image.subarray(off, off + 128)]));
+     }
+-    this.q.push(devFrame(PB.BU_END, [...le32(this.image.length), ...le32(PB.crc32(this.image)), 0, 0]));
++    this.q.push(devFrame(PB.BU_END, [...le32(this.image.length), ...le32(PB.crc32(this.image)), 0, this.playing ? 1 : 0]));
+   }
+   *puller(n, c) {                                              // restore_rx's reads
+     if (this.playing) { yield [PB.FAIL_ADDR | PB.PLAYING, 8]; return; }
+@@ -127,6 +134,21 @@ class FakeFM1 {                                                // its app's magi
+     yield [PB.ASK_ADDR, 8];
+     this.asked++;
+     if (!this.answer) { yield [(PB.FAIL_ADDR | PB.DECLINED) >>> 0, 8]; return; }
++    if (this.twoPass) {                                        // (OGS 2.3) backup.c with APP_STORE_HOME: every record and
++      const again = [...h];                                    // payload once more, written as it comes (cutAfter: the
++      let at = 16, parts = 0;                                  // transfer fails after that many parts: RS_E_PART;
++      if (this.stallWrite !== null) { this.stallAfter = this.stallWrite; this.reads = 0; }   // stallWrite: the host's side)
++      for (let i = 0; i < this.nobj; i++) {
++        const r = yield [at, 8];
++        again.push(...r);
++        const ln = r[2] | r[3] << 8;
++        at += 8;
++        for (let k = 0; k < ln; k += 512) again.push(...(yield [at + k, Math.min(512, ln - k)]));
++        at += ln;
++        if (this.cutAfter !== null && ++parts > this.cutAfter) { this.mixed = true; yield [(PB.FAIL_ADDR | PB.PARTLY) >>> 0, 8]; return; }
++      }
++      if (!same(again, g.subarray(0, g.length - 4))) { yield [(PB.FAIL_ADDR | 6) >>> 0, 8]; return; }
++    }
+     this.image = g;
+     yield [PB.OK_ADDR, 8];
+   }
+@@ -147,7 +169,7 @@ class FakeFM1 {                                                // its app's magi
+       return;
+     }
+     const f = PB.parseFrame(d);
+-    if (f && f.cmd === PB.BU_REQ && Buffer.from(f.body).toString("latin1") === this.magic) { this.stream(); return; }
++    if (f && f.cmd === PB.BU_REQ && Buffer.from(f.body).toString("latin1") === this.magic) { if (!this.noBackup) this.stream(); return; }
+     if (f && f.cmd === PB.RS_REQ && f.body.length === 8) {
+       this.req = [u32(f.body, 0), u32(f.body, 4)];
+       this.pull = this.puller(...this.req);
+@@ -230,6 +252,27 @@ const resealed = (b) => {                                      // its CRCs right
+   const dev = new FakeFM1(other, { stallAfter: 5 });
+   const e = await err(PB.restore((await connect(dev)).link, img));
+   check(e && e.code === "stopped" && same(dev.image, other), "the FM-1 stops asking: stopped, nothing changed");
++  check(e && !e.partly && /Nothing changed/.test(e.message), "... said so: " + (e && e.message));
++}
++{
++  // (OGS 2.3) a firmware that writes in a second pass (backup.c with APP_STORE_HOME): the file read once more after SEL
++  const dev = new FakeFM1(other, { twoPass: true });
++  const ev = [];
++  const code = await PB.restore((await connect(dev)).link, img, (w, pct, writing) => ev.push(w === "progress" ? (writing ? "W" : "S") : w));
++  const s = ev.join(" ").replace(/(S )+/g, "S ").replace(/(W ?)+/g, "W");
++  check(code === 0 && same(dev.image, img) && dev.asked === 1, "two passes: restored, the device holds the backup byte for byte");
++  check(s === "S ask write W", `... the page's events: sending, the question, writing (${s})`);
++}
++{
++  const dev = new FakeFM1(other, { twoPass: true, cutAfter: 1 });
++  const code = await PB.restore((await connect(dev)).link, img);
++  check(code === PB.PARTLY && PB.PARTLY === 13 && dev.mixed && /part of the backup is in/.test(PB.ERRORS[13]), "two passes, cut short while it wrote: the FM-1's code 13, said as half restored");
++}
++{
++  const dev = new FakeFM1(other, { twoPass: true, stallWrite: 3 });
++  const e = await err(PB.restore((await connect(dev)).link, img));
++  check(e && e.code === "stopped" && e.partly === true && /while it was writing/.test(e.message) && /restore the same file again/.test(e.message) &&
++        !/Nothing changed/.test(e.message), "two passes, the FM-1 stops asking while it writes: said, with what to do (" + (e && e.message) + ")");
+ }
+ {
+   const dev = new FakeFM1(img, { dropFrame: 3 });
+@@ -260,5 +303,67 @@ const resealed = (b) => {                                      // its CRCs right
+   const code = await PB.restore((await connect(dev)).link, PB.split(withsec).image);
+   check(code === 0 && same(dev.image, img), "restore of the backup split from a file with sections");
+ }
++
++// ---------------------------------------------------------------- 3. the page's buttons, on a stand-in document
++const script = /<script>\r?\n([\s\S]*)<\/script>/.exec(html)[1];
++function page(dev, answers) {                                  // answers: confirm()'s, in turn
++  const els = {}, on = {}, downloads = [], blobs = new Map(), asked = [];
++  const el = (id) => els[id] || (els[id] = { hidden: false, disabled: false, innerHTML: "", className: "", value: 0, removeAttribute() {},
++                                             addEventListener: (ev, fn) => { on[`${id}.${ev}`] = fn; } });
++  const input = { name: "TEMPLATE FM-1", state: "connected", open: async () => {}, onmidimessage: null };
++  const output = { name: "TEMPLATE FM-1", state: "connected", open: async () => {},
++                   send: (b) => { dev.rx([...b]); while (dev.q.length) { const m = dev.q.shift(); setTimeout(() => input.onmidimessage && input.onmidimessage({ data: Uint8Array.from(m) }), 0); } } };
++  const env = new Function("document", "window", "navigator", "confirm", "URL", `${script}\nreturn { PB };`)(
++    { getElementById: el, body: { append() {} },
++      createElement: () => { const a = { remove() {}, click() { downloads.push({ name: a.download, blob: blobs.get(a.href) }); } }; return a; } },
++    { addEventListener() {} },
++    { requestMIDIAccess: async () => ({ inputs: new Map([["i", input]]), outputs: new Map([["o", output]]) }) },
++    (q) => { asked.push(q); return answers.shift(); },
++    { createObjectURL: (b) => { const u = `blob:${blobs.size}`; blobs.set(u, b); return u; }, revokeObjectURL() {} });
++  Object.assign(env.PB.DELAY, { poll: 5, idle: 300, ask: 500, first: 300, hs: 100 });
++  return { downloads, asked, fire: (what, ev) => on[what](ev), said: () => els.status.innerHTML + els.alert.innerHTML,
++           pick: (b, name) => on["file.change"]({ target: { files: [{ name, arrayBuffer: async () => Uint8Array.from(b).buffer }] } }),
++           bytes: async (d) => new Uint8Array(await d.blob.arrayBuffer()) };
++}
++{
++  const dev = new FakeFM1(img), p = page(dev, []);
++  await p.fire("backup.click");
++  check(p.downloads.length === 1 && /^template-backup-\d{4}-\d\d-\d\d\.bak$/.test(p.downloads[0].name) && same(await p.bytes(p.downloads[0]), img) &&
++        /^Done\./.test(p.said()), `the Back up button: the file in the downloads, byte for byte (${p.downloads.map((d) => d.name)})`);
++}
++{
++  const dev = new FakeFM1(other, { twoPass: true }), p = page(dev, [true]);
++  await p.pick(img, "mine.bak");
++  await p.fire("restore.click");
++  const d = p.downloads[0];
++  check(p.downloads.length === 1 && /^template-before-restore-\d{4}-\d\d-\d\d-\d{4}\.bak$/.test(d.name) && same(await p.bytes(d), other),
++        `the Restore button: first what the FM-1 held, into the downloads (${d && d.name})`);
++  check(same(dev.image, img) && /^Done\./.test(p.said()) && p.said().includes(d.name) && /saves what is on the FM-1 now/.test(p.asked[0]),
++        "... then the restore: done, the page names that file");
++}
++{
++  const dev = new FakeFM1(other, { playing: true }), p = page(dev, [true]);
++  await p.pick(img, "mine.bak");
++  await p.fire("restore.click");
++  check(!p.downloads.length && dev.req === null && same(dev.image, other) && /STOP FIRST/.test(p.said()), "Restore while playing: STOP FIRST, nothing sent, nothing downloaded");
++}
++{
++  const dev = new FakeFM1(other, { twoPass: true, cutAfter: 1 }), p = page(dev, [true]);
++  await p.pick(img, "mine.bak");
++  await p.fire("restore.click");
++  check(p.downloads.length === 1 && /Half restored/.test(p.said()) && /Restore again with the same file/.test(p.said()) && p.said().includes(p.downloads[0].name) &&
++        !/Nothing changed/.test(p.said()), "Restore cut short while the FM-1 wrote: half restored, what to do, and where its old state is");
++}
++{
++  const dev = new FakeFM1(other, { noBackup: true }), p = page(dev, [true, false]);
++  await p.pick(img, "mine.bak");
++  await p.fire("restore.click");
++  check(!p.downloads.length && dev.req === null && p.asked.length === 2 && /Restore anyway/.test(p.asked[1]) && /Nothing changed/.test(p.said()),
++        "the FM-1's state cannot be saved first: asked; no: nothing sent");
++  const dev2 = new FakeFM1(other, { noBackup: true }), p2 = page(dev2, [true, true]);
++  await p2.pick(img, "mine.bak");
++  await p2.fire("restore.click");
++  check(!p2.downloads.length && same(dev2.image, img) && /^Done\./.test(p2.said()), "... yes: restored");
++}
+ console.log(fails ? `backup page test FAILED (${fails})` : "backup page test passed");
+ process.exit(fails ? 1 : 0);
+diff --git a/tests/backup_tool_test.py b/tests/backup_tool_test.py
+index 6ab96c2..e28e8ce 100644
+--- a/tests/backup_tool_test.py
++++ b/tests/backup_tool_test.py
+@@ -59,9 +59,10 @@ class FakeFM1:
+     """an FM-1 whose app keeps image's objects: its magic, version and count are the image's (the app's own)"""
+ 
+     def __init__(self, image, identity="FM-1_1100", playing=False, answer=True, stall_after=None, flags=0,
+-                 port="TEMPLATE FM-1"):
++                 port="TEMPLATE FM-1", two_pass=False, cut_after=None, stall_write=None):
+         self.image, self.identity, self.playing, self.answer = image, identity, playing, answer
+         self.stall_after, self.flags, self.port = stall_after, flags, port
++        self.two_pass, self.cut_after, self.stall_write, self.mixed = two_pass, cut_after, stall_write, False   # (OGS 2.3)
+         self.magic, self.version, self.nobj = image[:4], *struct.unpack_from("<HH", image, 4)
+         self.req, self.asked, self.pull, self.wanted, self.reads, self.backups = None, 0, None, None, 0, 0
+ 
+@@ -118,6 +119,25 @@ class FakeFM1:
+         if not self.answer:
+             yield (B.FAIL_ADDR | B.DECLINED, 8)
+             return
++        if self.two_pass:                         # (OGS 2.3) backup.c with APP_STORE_HOME: every record and payload once
++            again, at = bytearray(got[:16]), 16   # more, written as it comes (cut_after: the transfer fails after that
++            if self.stall_write is not None:      # many parts, RS_E_PART; stall_write: the device stops asking)
++                self.stall_after, self.reads = self.stall_write, 0
++            for i in range(self.nobj):
++                r = yield (at, 8)
++                again += r
++                ln = struct.unpack_from("<H", r, 2)[0]
++                at += 8
++                for k in range(0, ln, 512):
++                    again += (yield (at + k, min(512, ln - k)))
++                at += ln
++                if self.cut_after is not None and i >= self.cut_after:
++                    self.mixed = True
++                    yield (B.FAIL_ADDR | B.PARTLY, 8)
++                    return
++            if again != got[:-4]:
++                yield (B.FAIL_ADDR | 6, 8)
++                return
+         self.image = bytes(got)
+         yield (B.OK_ADDR, 8)
+ 
+@@ -256,6 +276,16 @@ def main(img_path):
+     dev = FakeFM1(other, stall_after=5)
+     ok(run(["restore", path, "--yes"], dev) == I.EXIT["stopped"] and dev.image == other,
+        "the FM-1 stops asking: exit 4, nothing changed")
++    # (OGS 2.3) a firmware that writes in a second pass: the file read once more after SEL
++    dev = FakeFM1(other, two_pass=True)
++    ok(run(["restore", path, "--yes"], dev) == 0 and dev.image == img and dev.asked == 1,
++       "two passes: restored, the device holds the backup byte for byte")
++    dev = FakeFM1(other, two_pass=True, cut_after=1)
++    ok(run(["restore", path, "--yes"], dev) == 1 and dev.mixed and B.errors(B.ANY)[B.PARTLY].count("HALF"),
++       "two passes, cut short while it wrote (code 13): exit 1, half restored")
++    dev = FakeFM1(other, two_pass=True, stall_write=3)
++    ok(run(["restore", path, "--yes"], dev) == I.EXIT["stopped"],
++       "two passes, the FM-1 stops asking while it writes: exit 4")
+     dev = FakeFM1(other)
+     ok(run(["restore", path], dev, ask=lambda p: False) == 1 and dev.req is None,
+        "not confirmed here: cancelled, nothing sent")
 diff --git a/tools/build.py b/tools/build.py
-index 9a8e9f2..b3de848 100755
+index 9a8e9f2..bf3c3e7 100755
 --- a/tools/build.py
 +++ b/tools/build.py
-@@ -43,7 +43,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
+@@ -18,6 +18,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
+   o2 = ["dsp/engine.c"]      separate units compiled at -O2 (the app's DSP), relative to APP_DIR (globs too); each with
+                              its own directory on the include path
+   o2_cflags = ["-DX=1"]      more flags for those; o2_include = ["lib/prefix.h"]: a header included first in each
++  unity_cflags = ["-mllvm", "-x"]  (OGS 2.3) more flags for the unity unit's code (from its IR) only — not for the o2 units
+   include = ["dsp/lib"]      more include directories, relative to APP_DIR
+   device_include = ["inc"]   include directories for the firmware only (headers the toolchain lacks)
+   mmio_skip = ["dsp/lib/"]   paths whose numbers are not addresses (a library's tables): the register check skips
+@@ -43,7 +44,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
    mirror = true              the screen and panel mirrored over USB (FM1B_MIRROR: device/mirror.c; web/mirror/,
                               tools/fm1_mirror.py), the panel played from the host; FM1B_MIRROR=1 in the environment
                               builds it in whatever fm1.toml says (an app's demo build), FM1B_POOL_SPARE=N the
@@ -1804,15 +3449,118 @@ index 9a8e9f2..b3de848 100755
    backup = true              backup and restore of the app's saved objects over USB (FM1B_BACKUP: device/backup.c;
                               tools/fm1_backup.py); app.h gives APP_BACKUP_OBJS, _MAGIC, _VERSION and the app_backup_* hooks
    cpu2 = true                the second core (FM1B_CPU2: device/cpu2.c, plat_cpu2_* in plat.h, on felucca-bsp's
-@@ -124,6 +124,7 @@ PRODUCT = None                      # package identity (fm1.toml id_prefix; see
+@@ -65,6 +66,21 @@ app.h); the build prints what it has.
+   net_cflags = ["-DX=0"]     more flags for those
+   gen = ["tools/places.py --out {gen}/places.h"]   the app's generators, run before the build (relative to APP_DIR;
+                              {gen} is the generated headers' directory, on the include path)
++  extras = ["FILE@ADDR"]     (OGS 2.3, after fm1-base 12f0a0d) extra regions the package carries for the update loader
++                             to write after the app (felucca-bsp loader/ldr_core.c ldr_xres; tools/fm1pkg_make.py
++                             --extra): each FILE's raw bytes (relative to APP_DIR, {gen} as for gen) at ADDR, whole
++                             sectors of [0xE5000, 0xE7000), each one's first sector last. The loader keeps no record
++                             there: the app checks its own header and sum; bytes 0xF00..0xFFF of every sector stay 0xFF
++  resources = ["pz", "FILE"] (OGS 2.3) the app's read-only data outside the image, in the islands of its store (an app with
++                             APP_STORE_HOME, device/storage.c: 5 x 8 KiB, the halves of the A/B pairs that the objects
++                             with a home gave up). In the order given: "pz", the packed presets / kits (pdtab below; no
++                             longer after the image), or a file's raw bytes (relative to APP_DIR, {gen} as for gen).
++                             Each whole in one island (8 KiB at most), 4-byte aligned. The build fills the app's
++                             catalogue ogs_res_cat in .pdtab (per island: FNV-1a of its used bytes and their count;
++                             per resource: island * 0x2000 + offset, length) and puts the islands in the package (an
++                             entry of type 103, tools/fm1pkg_make.py --islands): the update loader writes them after
++                             the app (felucca-bsp loader/ldr_core.c ldr_isl). The app checks them against its
++                             catalogue at each start (the sums are this build's: another version's islands do not pass)
+   asm = ["cpu1/entry.S"]     the app's own assembly units (relative to APP_DIR), assembled as felucca-bsp's are; an
+                              app's hardware code outside the BSP (its own second core, say) is the app's to keep
+                              apart (vendored, so the register check leaves it)
+@@ -124,8 +140,13 @@ PRODUCT = None                      # package identity (fm1.toml id_prefix; see
  VERSION = None                      # APP_VERSION for release builds (default: "DEV", device/unity.c)
  BLE = False                         # fm1.toml ble = true, unless --no-ble
  WIFI = False                        # fm1.toml wifi = true
 +RTLZ = False                        # (OGS 2.1.0) fm1.toml ram_text_lz = true: .ram_text packed in the image, unpacked at boot
  CPU2 = False                        # fm1.toml cpu2 = true (FM1B_CPU2=0 / 1 in the environment: without / with)
  STEM = None                         # the build's file names: NAME, or NAME-usb (--no-ble)
++ISLANDS = None                      # (OGS 2.3) fm1.toml resources: the islands' bytes for the package (pdtab)
++ISLE_CODE = None                    # (OGS 2.3, miejsce M4) what the link put in each island (isle_cut): code and constants
++ISLE_FNS = []                       # ... and the functions an app's ir_pass sent there: (island, unit, name) ("ISLEFN K UNIT NAME")
++XIP_FLASH0 = 0x02000000 - 0x4000    # the CPU address of flash offset 0 in the XIP window (bsp chip/fm1_xip.h FM1_XIP)
  BT_SYMS = ("btstack_init", "bt_ble_init", "bt_max_pwr_set", "le_controller_set_mac", "lmp_set_sniff_disable",
-@@ -305,6 +306,8 @@ def build_loader():
+            "shim_os_init", "ble_midi_send_many")
+ 
+@@ -225,6 +246,74 @@ def tc(tool, *args):
+     return r.stdout
+ 
+ 
++def weak_copies(obj, names):
++    """(OGS 2.3) the object's local functions NAMES get a second symbol at the same place, global, weak and hidden (appended to
++    .symtab: the other symbols keep their numbers, the code and relocations stay byte for byte): the link resolves the o2 units'
++    calls to it, their comdat copies drop out (--gc-sections). The toolchain's objcopy only copies sections out"""
++    b = bytearray(obj.read_bytes())
++    if b[:4] != b"\x7fELF" or b[4] != 1:
++        raise SystemExit(f"build: {obj.name}: not ELF32")
++    e = "<" if b[5] == 1 else ">"
++    shoff, = struct.unpack_from(e + "I", b, 32)
++    shentsize, shnum = struct.unpack_from(e + "HH", b, 46)
++    if shnum == 0:
++        shnum, = struct.unpack_from(e + "I", b, shoff + 20)
++    sh = [list(struct.unpack_from(e + "10I", b, shoff + i * shentsize)) for i in range(shnum)]
++    if any(s[1] == 18 for s in sh):                # SHT_SYMTAB_SHNDX: section numbers past 0xff00, not handled
++        raise SystemExit(f"build: {obj.name}: SYMTAB_SHNDX")
++    st = next(i for i, s in enumerate(sh) if s[1] == 2)
++    off, size, ent = sh[st][4], sh[st][5], sh[st][9] or 16
++    stro = sh[sh[st][6]][4]
++    syms = [struct.unpack_from(e + "IIIBBH", b, off + k * ent) for k in range(size // ent)]
++
++    def name(o):
++        return bytes(b[stro + o:b.index(0, stro + o)]).decode()
++    add, done = [], []
++    for n in names:
++        hit = [s for s in syms if s[3] == 2 and s[5] and name(s[0]) == n]       # STB_LOCAL STT_FUNC, defined
++        if len(hit) != 1:
++            print(f"weak     {n}: {len(hit)} local copies in {obj.name}, left as is")
++            continue
++        add.append(struct.pack(e + "IIIBBH", *hit[0][:3], 2 << 4 | 2, 2, hit[0][5]))   # STB_WEAK STT_FUNC, STV_HIDDEN
++        done.append(n)
++    if not add:
++        return
++    tab = bytes(b[off:off + size]) + b"".join(add)
++    b += bytes(-len(b) % 4)
++    sh[st][4], sh[st][5] = len(b), len(tab)
++    b += tab
++    struct.pack_into(e + "10I", b, shoff + st * shentsize, *sh[st])
++    obj.write_bytes(bytes(b))
++    print(f"weak     {obj.name}: {' '.join(done)} global (weak, hidden): one copy at the link")
++
++
++def hot_ld(ld):
++    """(OGS 2.3, plan wydajności E3) the link script ld with its "INCLUDE hot.ld" line (right after crt0) replaced by the list: the
++    JieLi ld looks for an INCLUDE file in its working directory only, not in the -L ones, so the link uses a copy of the script,
++    OUT/hot_<script> (OUT/hot.ld keeps the list on its own). The app's hot code list
++    (fm1.toml hot_order = "hot_order.txt": a function name a line, [group] lines and # comments skipped) as one *(.text.NAME) a
++    line, in its order, between _hot0 (32-byte aligned: a cache line) and _hot1. Without a list an empty island (_hot0 = _hot1).
++    A name that is not in the image places nothing (tools/hot_check.py in the app's CI reports it)"""
++    names = []
++    if CONF.get("hot_order"):
++        for ln in (APP / CONF["hot_order"]).read_text(encoding="utf-8").splitlines():
++            s = ln.split("#", 1)[0].strip()
++            if s and not s.startswith("["):
++                if not re.fullmatch(r"[A-Za-z_.$][\w.$]*", s):
++                    raise SystemExit(f"hot_order: {s!r} is not a function name")
++                names.append(s)
++    lines = [". = ALIGN(32);", "_hot0 = .;", *(f"*(.text.{n})" for n in names), "_hot1 = .;"]
++    (OUT / "hot.ld").write_text("\n".join(lines) + "\n", encoding="utf-8")
++    t = ld.read_text(encoding="utf-8")
++    if t.count("INCLUDE hot.ld") != 1:
++        raise SystemExit(f"hot_ld: {ld.name} needs exactly one 'INCLUDE hot.ld'")
++    out = OUT / ("hot_" + ld.name)
++    out.write_text(t.replace("INCLUDE hot.ld", " ".join(lines)), encoding="utf-8")
++    if names:
++        print(f"hot      {len(names)} functions first in .text ({CONF['hot_order']}, OUT/hot.ld)")
++    return out
++
++
+ def tc_all(*cmds):
+     # at most 4 at once: a podman machine drops concurrent container connections (ssh EOF)
+     with ThreadPoolExecutor(min(len(cmds), int(os.environ.get("FM1B_JOBS", "4")))) as ex:
+@@ -305,6 +394,8 @@ def build_loader():
      if not image or len(image) > 0x14000:
          raise SystemExit("loader: image empty or too big")
      ota = ldr_wrap(image)
@@ -1821,7 +3569,7 @@ index 9a8e9f2..b3de848 100755
      (LDR / "ota.bin").write_bytes(ota)
      bss = [int(ln.split()[0], 16) for ln in syms.splitlines() if ln.rstrip().endswith("_bss_end")]
      print(f"loader: image {len(image)} B at {LOADER_LOAD:#x}" + (f", bss end {bss[0]:#x}" if bss else ""))
-@@ -543,6 +546,8 @@ def build_app():
+@@ -543,6 +634,8 @@ def build_app():
      if WIFI:
          flags += ["-DFM1B_WIFI=1", "-DSHIM_WIFI=1", *inc(SRC / "ble" / "shim")]
      flags += opt_flags()
@@ -1830,29 +3578,44 @@ index 9a8e9f2..b3de848 100755
      for key, flag in (("usb_audio_in", "FM1B_UAC"), ("usb_audio_out", "FM1B_UAC_OUT")):
          if key in CONF and flag not in os.environ:
              flags.append(f"-D{flag}={int(bool(CONF[key]))}")
-@@ -597,9 +602,17 @@ def build_app():
+@@ -593,27 +686,42 @@ def build_app():
+             if r.returncode:
+                 sys.stderr.write(r.stderr)
+                 raise SystemExit(f"build: {ir} failed")
++            ISLE_FNS.extend((int(m[1]), m[2], m[3]) for m in re.finditer(r"^ISLEFN (\d) (\S+) (\S+)", r.stdout, re.M))
+         ir_pass(OUT / "unity.ll", OUT / "unity.pass.ll")
          for f, o in o2_units:
              ir_pass(o.with_suffix(".ll"), o.with_suffix(".pass.ll"), str(f.relative_to(APP)))
          opt = [f for f in flags if not f.startswith(("-I", "-D", "-W"))]
+-        tc_all(("cc", *opt, "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
+-               *[("cc", *[f if f != "-Os" else "-O2" for f in opt], "-c", o.with_suffix(".pass.ll"), "-o", o)
+-                 for _, o in o2_units])
 +        o2c = [f if f != "-Os" else "-O2" for f in opt]
 +        # (OGS 2.0.2) a unit the pass marked (OUT.ll.share): its optimised IR, the pass again ("post:UNIT"), then only the
 +        # code generator — the same code as in one step, but the pass sees what the optimiser left
 +        post = [(f, o) for f, o in o2_units if Path(str(o.with_suffix(".pass.ll")) + ".share").exists()]
-         tc_all(("cc", *opt, "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
--               *[("cc", *[f if f != "-Os" else "-O2" for f in opt], "-c", o.with_suffix(".pass.ll"), "-o", o)
--                 for _, o in o2_units])
++        tc_all(("cc", *opt, *CONF.get("unity_cflags", []), "-c", OUT / "unity.pass.ll", "-o", OUT / "unity.o"),
 +               *[("cc", *o2c, *(["-S", "-emit-llvm"] if (f, o) in post else []), "-c", o.with_suffix(".pass.ll"), "-o",
 +                  o.with_suffix(".opt.ll") if (f, o) in post else o) for f, o in o2_units])
 +        for f, o in post:
 +            ir_pass(o.with_suffix(".opt.ll"), o.with_suffix(".post.ll"), "post:" + str(f.relative_to(APP)))
 +        if post:
 +            tc_all(*[("cc", *o2c, "-Xclang", "-disable-llvm-optzns", "-c", o.with_suffix(".post.ll"), "-o", o) for _, o in post])
++        # (OGS 2.3) the unity unit's own copies of helpers the o2 units share (OUT/unity.pass.ll.share: their names): its code
++        # as always (one step: two give other code), only a global weak symbol for each in unity.o (weak_copies)
++        ush = OUT / "unity.pass.ll.share"
++        if ush.exists():
++            weak_copies(OUT / "unity.o", ush.read_text(encoding="utf-8").split())
      elf = OUT / (NAME + ".elf")
      # unreferenced functions (each in its own section: -ffunction-sections) are dropped: the DSP keeps
      # mono reference paths for the host tests that the firmware no longer calls. The BT libraries are LTO
-@@ -609,11 +622,12 @@ def build_app():
-     ld = SRC / "device" / ("app_wifi.ld" if WIFI else "app.ld")
-     tc("pi32v2/bin/ld", *lto, "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
+     # bitcode: the linker needs the toolchain's LLVM plugin
+     lto = ["--plugin", "/opt/jieli/pi32v2/bin/LLVMgold.so" if use_docker() else str(toolchain() / "pi32v2/bin/LLVMgold.so"),
+            f"--plugin-opt=mcpu={CPU}", "--plugin-opt=-pi32v2-large-program=true"] if BLE or WIFI else []
+-    ld = SRC / "device" / ("app_wifi.ld" if WIFI else "app.ld")
+-    tc("pi32v2/bin/ld", *lto, "--gc-sections", "-e", "_start", "-T", ld, *objs, *b_objs,
++    ld = hot_ld(SRC / "device" / ("app_wifi.ld" if WIFI else "app.ld"))
++    tc("pi32v2/bin/ld", *lto, "--gc-sections", "-e", "_start", "-T", ld, "-L", OUT, *objs, *b_objs,
         *b_libs, "-o", elf)
 -    for sect in ("text.bin", "data.bin", "ramtext.bin"):
 +    for sect in ("text.bin", "data.bin", "ramtext.bin", "pdtab.bin"):
@@ -1864,11 +3627,12 @@ index 9a8e9f2..b3de848 100755
                                 ("common/bin/objdump", "-t", elf),
                                 ("common/bin/objdump", "-d", f"-mcpu={CPU}", elf),
                                 ("common/bin/objdump", "-d", f"-mcpu={CPU}", "-j", ".ram_text", elf))
-@@ -622,22 +636,260 @@ def build_app():
+@@ -622,22 +730,429 @@ def build_app():
      def symv(name):
          return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
      img = bytearray((OUT / "text.bin").read_bytes())
 -    # .ram_text and .data follow .text at their load addresses; crt0 copies them by words
++    isle_cut(elf, syms, symv)
 +    # (OGS 2.2.0, miejsce) .pdtab (filled here) and .ramro: NOINIT RAM (app.ld), packed after the presets as a second stream
 +    pdt = bytearray((OUT / "pdtab.bin").read_bytes()) if (OUT / "pdtab.bin").exists() else bytearray()
 +    if pdt and not RTLZ:
@@ -1876,17 +3640,27 @@ index 9a8e9f2..b3de848 100755
 +    pz = pdtab(img, syms, symv, elf, pdt, symv("_pdtab0"))
 +    # .ram_text and .data follow .text at their load addresses; crt0 copies them by words; (OGS 2.1.0) in address order, .ram_text
 +    # packed (fm1.toml ram_text_lz): last in the image (app.ld), unpacked at boot (device/rt_lz.h)
-+    parts = []
++    # (OGS 2.3, miejsce) with ram_text_lz .data is packed too: the third stream (main_fm1.c unpacks it where it was copied), and the
++    # streams start where .data's copy was (its 512 B given back to the image)
++    parts, dat, dpk = [], b"", b""
      for sect, lname in (("ramtext.bin", "_rt_load"), ("data.bin", "_data_load")):
          load = symv(lname)
          if load % 4:
              raise SystemExit(f"{lname} {load:#x} is not word aligned")
          blob = (OUT / sect).read_bytes() if (OUT / sect).exists() else b""
++        if sect == "data.bin" and RTLZ:
++            if blob:
++                dat, dpk = blob, rt_lz(blob, ".data")
++                rt_check(blob, dpk)
++            continue
 +        if blob and sect == "ramtext.bin" and RTLZ:
 +            packed = rt_lz(blob)
 +            rt_check(blob, packed)
 +            print(f"ram_text {len(blob)} B packed to {len(packed)} B")
-+            blob = b"\0\0\0\0" + packed           # (OGS 2.2.0) in front: where the second stream starts (main_fm1.c), below
++            blob = b"\0" * 8 + packed             # (OGS 2.2.0) in front: where the second stream starts; (OGS 2.3) the third (main_fm1.c)
++            load = symv("_data_load")             # (OGS 2.3, miejsce) the streams from .data's place (app.ld: .data, then .ram_text)
++            if load > symv("_rt_load"):
++                raise SystemExit("ram_text_lz: .data must come before .ram_text in the image (device/app.ld)")
 +        parts.append((load, lname, blob))
 +    parts.sort()
 +    if RTLZ and parts[-1][1] != "_rt_load":
@@ -1906,15 +3680,137 @@ index 9a8e9f2..b3de848 100755
 +    if pdt:                                       # (OGS 2.2.0, miejsce) .pdtab / .ramro: the second stream, at the end
 +        packed = rt_lz(bytes(pdt), ".pdtab + .ramro")
 +        rt_check(bytes(pdt), packed)
-+        rl = symv("_rt_load") - APP_XIP
++        rl = symv("_data_load") - APP_XIP          # (OGS 2.3, miejsce: the streams from .data's place)
 +        img[rl:rl + 4] = struct.pack("<I", len(img) - rl)
 +        img += packed
 +        img += b"\xff" * (-len(img) % 4)
 +        print(f"pdtab    .pdtab + .ramro {len(pdt)} B (RAM {symv('_pdtab0'):#x}..{symv('_ramro1'):#x}) packed to {len(packed)} B")
++    if dpk:                                       # (OGS 2.3, miejsce) .data: the third stream, at the end
++        rl = symv("_data_load") - APP_XIP
++        img[rl + 4:rl + 8] = struct.pack("<I", len(img) - rl)
++        img += dpk
++        img += b"\xff" * (-len(img) % 4)
++        print(f"data     .data {len(dat)} B packed to {len(dpk)} B (was {len(dat)} B in the image)")
      (OUT / (NAME + ".bin")).write_bytes(img)
      return bytes(img), syms, dis, rt
  
  
++def fnv1a(d):
++    """FNV-1a, 32 bits (an app's sum of an island: OGS app/ogs_res.h)"""
++    h = 2166136261
++    for x in d:
++        h = ((h ^ x) * 16777619) & 0xFFFFFFFF
++    return h
++
++
++def isle_cut(elf, syms, symv):
++    """(OGS 2.3, miejsce M4) the code and constants the link put in the islands (device/app.ld .isle0-.isle6: the
++    sections .isleK.* that an app's ir_pass names, each function reported as "ISLEFN K UNIT NAME") -> ISLE_CODE, each
++    island's bytes from its start (islands_layout puts the resources after them). Checked: the islands are where the
++    loader writes them, each is as long as its symbols say, and a function the pass sent to an island is in it (or
++    gone: inlined, unused), never only elsewhere. A static function is told from its namesakes in other units by the
++    file rows of the symbol table (a unit without one: its static functions go unchecked, said in the log)"""
++    global ISLE_CODE
++    n = fm1pkg_make.ISL_N
++    ISLE_CODE = [b""] * n
++    if not re.search(r"\s_isle0_start$", syms, re.M):       # (a link script without islands: app_wifi.ld)
++        if ISLE_FNS:
++            raise SystemExit("islands: the ir_pass sent functions to the islands, the link script has none")
++        return
++    span = []
++    for k in range(n):
++        s0, s1 = symv(f"_isle{k}_start"), symv(f"_isle{k}_end")
++        if s0 != XIP_FLASH0 + fm1pkg_make.ISL_AT[k]:
++            raise SystemExit(f"islands: the link script has island {k} at {s0:#x}, the loader writes it at flash "
++                             f"{fm1pkg_make.ISL_AT[k]:#x} ({XIP_FLASH0 + fm1pkg_make.ISL_AT[k]:#x})")
++        if not 0 <= s1 - s0 <= fm1pkg_make.ISL_SIZE:
++            raise SystemExit(f"islands: .isle{k} is {s1 - s0} B by its symbols (an island: {fm1pkg_make.ISL_SIZE} B)")
++        span.append(s1 - s0)
++    files = [OUT / f"isle{k}.bin" for k in range(n)]
++    for f in files:
++        f.unlink(missing_ok=True)
++    full = [k for k in range(n) if span[k]]       # (an island with nothing in it has no section in the output: not asked for)
++    if full:
++        tc_all(*[("common/bin/objcopy", "-O", "binary", "-j", f".isle{k}", elf, files[k]) for k in full])
++    code = [files[k].read_bytes() if k in full and files[k].exists() else b"" for k in range(n)]
++    for k in range(n):
++        if len(code[k]) != span[k]:
++            raise SystemExit(f"islands: .isle{k} is {len(code[k])} B in the link's output, {span[k]} B by its symbols")
++    # objdump -t: ADDRESS FLAGS(7) SECTION <tab> SIZE [.hidden] NAME; a file's row (flags "df"), then its local symbols
++    row = re.compile(r"^[0-9a-f]{8} (.{7}) (\S+)\s+([0-9a-f]{8}) (?:\.(?:hidden|internal|protected) )?(\S.*)?$")
++    where, stems, fsize, cur = {}, set(), [0] * n, None   # (unit's stem or None: global, name) -> its sections
++    for ln in syms.splitlines():
++        m = row.match(ln)
++        if not m:
++            continue
++        if m[1][6] == "f":
++            cur = (m[4] or "").replace("\\", "/").rsplit("/", 1)[-1].split(".")[0] or None
++            stems.add(cur)
++        elif m[1][6] == "F":
++            where.setdefault((cur if m[1][0] == "l" else None, m[4]), set()).add(m[2])
++            k = re.fullmatch(r"\.isle(\d)", m[2])
++            if k:
++                fsize[int(k[1])] += int(m[3], 16)
++    lost, blind = set(), set()
++    for k, unit, name in ISLE_FNS:
++        stem = Path(unit).name.split(".")[0]
++        if stem not in stems:
++            blind.add(unit)
++        got = where.get((None, name), set()) | where.get((stem, name), set())
++        if got and f".isle{k}" not in got:
++            lost.add(f"{name} ({unit}, island {k}: in {', '.join(sorted(got))})")
++    if lost:
++        raise SystemExit(f"islands: functions sent to an island are outside it: {'; '.join(sorted(lost)[:8])}")
++    if any(code) and not CONF.get("resources"):
++        raise SystemExit("islands: code in the islands needs fm1.toml resources (the catalogue the app checks them by)")
++    for u in sorted(blind):
++        print(f"isle     {u}: no file row in the symbol table, its static functions are not checked against the islands")
++    for k in range(n):
++        if code[k]:
++            print(f"isle     island {k}: {len(code[k])} B from the link ({fsize[k]} B of functions, "
++                  f"{len(code[k]) - fsize[k]} B of constants and padding)")
++    ISLE_CODE = code
++
++
++def islands_layout(blobs, pre=None):
++    """(OGS 2.3) fm1.toml resources into the islands: each blob whole in one island (the islands are not next to each
++    other in the flash), 4-byte aligned, first fit in the order given, from each island's start. A sector of an island
++    must not start with a store object's magic ("X0X0") nor carry "AT" at 0xF06 (an update record to the loader:
++    tools/fm1pkg_make.py islands_pack refuses such a pack): a blob that would is moved 4 bytes on.
++    (miejsce M4) pre: what the link put at each island's start (isle_cut: code and constants, their addresses fixed):
++    the blobs go after it; a mark in those bytes is an error (the remedy: another order or island for a function).
++    -> (the islands' bytes, 0xFF where unused; each island's used length; each blob's (island, offset))"""
++    size, n = fm1pkg_make.ISL_SIZE, fm1pkg_make.ISL_N
++    pack, used, where = [bytearray(b"\xff" * size) for _ in range(n)], [0] * n, []
++    for k, c in enumerate(pre or []):
++        if len(c) > size:
++            raise SystemExit(f"islands: {len(c)} B from the link in island {k} ({size} B)")
++        pack[k][:len(c)], used[k] = c, len(c)
++        for s in range(0, size, 0x1000):
++            if pack[k][s:s + 4] == b"X0X0" or pack[k][s + 0xF06:s + 0xF08] == b"AT":
++                raise SystemExit(f"islands: the linked bytes of island {k} read as a mark of the store or the loader in "
++                                 f"sector {s >> 12} (\"X0X0\" at its start or \"AT\" at 0xF06): send a function to "
++                                 f"another island or change their order")
++    for i, b in enumerate(blobs):
++        if not b or len(b) > size:
++            raise SystemExit(f"resources: #{i} is {len(b)} B: 1..{size} B (one island)")
++        for k in range(n):
++            o, t = (used[k] + 3) & ~3, None
++            while o + len(b) <= size:
++                t = bytearray(pack[k])
++                t[o:o + len(b)] = b
++                if not any(t[s:s + 4] == b"X0X0" or t[s + 0xF06:s + 0xF08] == b"AT" for s in range(0, size, 0x1000)):
++                    break
++                o, t = o + 4, None
++            if t is not None:
++                pack[k], used[k] = t, o + len(b)
++                where.append((k, o))
++                break
++        else:
++            raise SystemExit(f"resources: no room for #{i} ({len(b)} B) in the islands ({sum(used)} B used)")
++    return pack, used, where
++
++
 +def pdtab(img, syms, symv, elf, pdt, pdv):
 +    """(OGS 2.2.0) tables an app fills after the link (OGS: app/ogs_engine.h PDTAB / SSRC, app/ogs_pz.h PZFP / PZK): each X in
 +    .pdtab (zeros; (OGS 2.2.0, miejsce) the section in NOINIT RAM, its bytes pdt from RAM address pdv, packed by link() after the
@@ -2074,7 +3970,41 @@ index 9a8e9f2..b3de848 100755
 +        packed = bytes(sum(bits[i + j] << (7 - j) for j in range(8)) for i in range(0, len(bits), 8))
 +        p = one("ogs_pzb", 4)
 +        pz = (packed, p)
-+        print(f"pdtab    pz: {streams} tables, {sum(v[2] for _, _, v in pzs)} B -> {len(packed)} B after the image")
++        print(f"pdtab    pz: {streams} tables, {sum(v[2] for _, _, v in pzs)} B -> {len(packed)} B " +
++              ("in an island (resources)" if "pz" in CONF.get("resources", []) else "after the image"))
++    global ISLANDS
++    ISLANDS = None
++    if CONF.get("resources"):                     # (OGS 2.3) read-only data in the islands; the catalogue in .pdtab
++        blobs = []
++        for r in CONF["resources"]:
++            if r == "pz":
++                if not pz:
++                    raise SystemExit("resources: \"pz\" without packed presets (X_ZFP / X_ZK in .pdsrc)")
++                blobs.append(pz[0])
++                pz = None                         # (ogs_pzb stays 0: the app points it into the island once it has checked it)
++            else:
++                x = APP / r.replace("{gen}", str(GEN))
++                if not x.is_file():
++                    raise SystemExit(f"resources: {r!r}: no such file ({x})")
++                blobs.append(x.read_bytes())
++        pack, used, where = islands_layout(blobs, ISLE_CODE)
++        cat = b"".join(struct.pack("<I", fnv1a(pack[k][:used[k]]) if used[k] else 0) for k in range(len(pack)))
++        cat += b"".join(struct.pack("<H", u) for u in used)
++        cat += b"".join(struct.pack("<HH", k * fm1pkg_make.ISL_SIZE + o, len(b)) for (k, o), b in zip(where, blobs))
++        cat += b"\0" * (-len(cat) % 4)
++        # (miejsce M4) the flash offset where the highest island with linked bytes ends (0: no code in the islands): the
++        # app hands it to the platform once the sums match (app_res_ok), for the program counter's limit. The island's
++        # end and not the code's: the core may fetch past a function's last instruction
++        cat += struct.pack("<I", max((fm1pkg_make.ISL_AT[k] + fm1pkg_make.ISL_SIZE for k, c in enumerate(ISLE_CODE or []) if c),
++                                    default=0))
++        buf, d = one("ogs_res_cat", len(cat))
++        buf[d:d + len(cat)] = cat
++        last = max(k for k in range(len(pack)) if used[k])
++        ISLANDS = b"".join(bytes(pack[k]) for k in range(last + 1))
++        (OUT / (NAME + ".islands.bin")).write_bytes(ISLANDS)
++        for r, (k, o), b in zip(CONF["resources"], where, blobs):
++            print(f"resource {r}: {len(b)} B in island {k} at {o:#x}")
++        print(f"islands  {sum(used)} B used of {len(pack) * fm1pkg_make.ISL_SIZE} B ({last + 1} of {len(pack)} in the package)")
 +    at, end = 0, symv("_pdtab1") - pdv            # every table in .pdtab filled (gaps: alignment only); .ramro after it: the app's
 +    for d0, d1 in sorted(done):
 +        if d0 - at > 3:
@@ -2088,7 +4018,8 @@ index 9a8e9f2..b3de848 100755
 +
 +def rt_lz(data, what=".ram_text"):
 +    """(OGS 2.1.0) .ram_text packed (device/rt_lz.h): (OGS 2.2.0) a raw LZMA1 stream (Python's lzma, lc 0 / lp 1 / pb 1 as rt_lz.h
-+    decodes it; a few match finders tried, the shortest taken: ~19.2 KB for 35.6 KB, deflate ~21.6 KB), behind a CRC-32 of every KiB
++    decodes it; a few match finders tried, the shortest taken: ~19.2 KB for 35.6 KB, deflate ~21.6 KB), behind a CRC-32 of every 8 KiB
++    ((OGS 2.3, miejsce) rt_lz.h RT_CRC_SH; was every KiB, then 4 KiB)
 +    (rt_crc_bad checks the unpacked code at boot); rt_check unpacks it"""
 +    import lzma
 +    import zlib
@@ -2100,7 +4031,8 @@ index 9a8e9f2..b3de848 100755
 +        if lzma.decompress(c, format=lzma.FORMAT_RAW, filters=f) == data and (best is None or len(c) < len(best)):
 +            best = c
 +    print(f"  rt_lz  {what} {len(data)} B -> LZMA {len(best)} B")
-+    crc = b"".join(zlib.crc32(data[i:i + 1024]).to_bytes(4, "little") for i in range(0, len(data), 1024))
++    blk = 1 << 13                                 # rt_lz.h RT_CRC_SH
++    crc = b"".join(zlib.crc32(data[i:i + blk]).to_bytes(4, "little") for i in range(0, len(data), blk))
 +    return crc + best   # (the CRCs in front: the stream's end is not where its decoder stops reading)
 +
 +
@@ -2126,7 +4058,7 @@ index 9a8e9f2..b3de848 100755
  def mul64_near_loads(dis, window=4):
      """functions with a load in flight beside a 32x32->64-bit multiply (rN_rM = rA * rB): one up to two instructions
      before it, or one after it before its product is used (using it waits for the multiply). On the FM-1 such code
-@@ -686,13 +938,21 @@ def check(img, syms, dis, rt):
+@@ -686,13 +1201,21 @@ def check(img, syms, dis, rt):
            for m2 in [re.search(r"^([0-9a-f]+) .*\s" + n + r"$", syms, re.M)] if m2]
      in_c1 = (lambda ln: (mm2 := LINE.match(ln)) is not None and c1[0] <= int(mm2.group(1), 16) < c1[1]) \
          if len(c1) == 2 else (lambda ln: False)   # (the second core's loop: it may call into the flash, see the top)
@@ -2150,7 +4082,7 @@ index 9a8e9f2..b3de848 100755
      skip_fns, fn = set(CONF.get("rom_check_skip", [])), ""
      for ln in dis.splitlines():     # nothing may call or load an address in the chip ROM
          mm = LINE.match(ln)
-@@ -720,7 +980,7 @@ def check(img, syms, dis, rt):
+@@ -720,7 +1243,7 @@ def check(img, syms, dis, rt):
          else:
              notes.append("--no-ble: no Bluetooth code linked")
      if len(img) > APP_SLOT:
@@ -2159,7 +4091,7 @@ index 9a8e9f2..b3de848 100755
      # the FPU is single precision; a soft-double routine in the image means a double crept in
      soft = sorted(set(re.findall(r"\s(__(?:add|sub|mul|div|neg|cmp|eq|ne|lt|le|gt|ge|un|extendsf|truncdf|fixdf|fixunsdf|floatsidf|floatunsidf|floatdidf)\w*df\w*)$", syms, re.M)))
      if soft and (BLE or WIFI):
-@@ -733,9 +993,11 @@ def check(img, syms, dis, rt):
+@@ -733,9 +1256,11 @@ def check(img, syms, dis, rt):
      def sym(name):
          mm = re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M)
          return int(mm.group(1), 16) if mm else 0
@@ -2173,7 +4105,7 @@ index 9a8e9f2..b3de848 100755
      if os.environ.get("FM1B_POOL_SPARE", "").isdigit():   # an app's own build for itself (a demo build with mirror)
          spare = int(os.environ["FM1B_POOL_SPARE"])
      notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram}; pool {pool} B of {pool_max}")
-@@ -743,6 +1005,8 @@ def check(img, syms, dis, rt):
+@@ -743,6 +1268,8 @@ def check(img, syms, dis, rt):
          errors.append("RAM region overflow")
      if pool_max - pool < spare:                   # keep some of the pool spare
          errors.append(f"pool headroom {pool_max - pool} B < {spare} B")
@@ -2182,7 +4114,7 @@ index 9a8e9f2..b3de848 100755
      return errors, notes
  
  
-@@ -908,7 +1172,7 @@ def build_web():
+@@ -908,7 +1435,7 @@ def build_web():
  
  
  def main():
@@ -2191,7 +4123,7 @@ index 9a8e9f2..b3de848 100755
      ap = argparse.ArgumentParser()
      ap.add_argument("app", type=Path, help="the app's directory (with fm1.toml)")
      ap.add_argument("--release", metavar="X.Y[.Z]", help="release build: identity id_prefix + XXYYZZ, version string X.Y[.Z]")
-@@ -922,6 +1186,7 @@ def main():
+@@ -922,6 +1449,7 @@ def main():
      NAME = CONF.get("name", APP.name).lower()
      BLE = bool(CONF.get("ble")) and not a.no_ble
      WIFI = bool(CONF.get("wifi"))
@@ -2199,6 +4131,112 @@ index 9a8e9f2..b3de848 100755
      CPU2 = (bool(CONF.get("cpu2")) and os.environ.get("FM1B_CPU2") != "0") or os.environ.get("FM1B_CPU2") == "1"
      if BLE and WIFI:
          raise SystemExit("fm1.toml: ble and wifi together are not supported yet (one radio a build; --no-ble for WiFi)")
+@@ -979,9 +1507,22 @@ def main():
+                                             for f in APP.glob("*.h")))]
+     print("parts    " + ", ".join(n for n, x in parts if x) + "  (not built in: " +
+           (", ".join(n for n, x in parts if not x) or "none") + ")")
+-    pkg = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY), ota, PRODUCT)
++    extras = []                               # (OGS 2.3, after fm1-base 12f0a0d) fm1.toml extras: regions the loader writes
++    for fa in CONF.get("extras", []):
++        f, _, at = fa.rpartition("@")
++        if not f:
++            raise SystemExit(f"build: fm1.toml extras {fa!r}: \"FILE@ADDR\"")
++        x = APP / f.replace("{gen}", str(GEN))
++        if not x.is_file():
++            raise SystemExit(f"build: fm1.toml extras {f!r}: no such file ({x})")
++        extras.append((x.read_bytes(), int(at, 0)))
++    pkg = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY), ota, PRODUCT, extras, ISLANDS)
+     (OUT / name).write_bytes(pkg)
+     print(f"app      {OUT / (NAME + '.bin')}  {len(img)} B")
++    for d, at in extras:
++        print(f"extra    {len(d)} B at {at:#x} (in the package: the loader writes it after the app)")
++    if ISLANDS:
++        print(f"islands  {len(ISLANDS)} B (in the package: the loader writes them after the app and the extras)")
+     print(f"loader   {LDR / 'ota.bin'}  {len(ota)} B")
+     print(f"package  {OUT / name}  {len(pkg)} B, identity {PRODUCT}")
+     return 0
+diff --git a/tools/fm1_backup.py b/tools/fm1_backup.py
+index e021a7c..588f947 100644
+--- a/tools/fm1_backup.py
++++ b/tools/fm1_backup.py
+@@ -47,6 +47,7 @@ RS_REQ, BU_REQ, BU_END = 0x41, 0x42, 0x43
+ OK_ADDR, ASK_ADDR, FAIL_ADDR = 0xC0000000, 0xC1000000, 0xCF000000
+ HEAD, REC, PAYLOAD_MAX = 16, 8, 3840
+ PLAYING, DECLINED = 10, 11
++PARTLY = 13                         # (OGS 2.3) cut short while it wrote, in its second pass (backup.c RS_E_PART)
+ DELAY = {"poll": 0.5, "idle": 10.0, "ask": 75.0, "first": 3.0}
+ EXIT = dict(I.EXIT, playing=5)
+ 
+@@ -288,16 +289,23 @@ def backup(backend, path, port=None, out=sys.stdout, kind=ANY, magic=None):
+     return 0
+ 
+ 
++MIXED = "it was writing: part of the backup may be in, the rest as it was. Restore the same file again"
++
++
+ def serve(link, image, out, kind=ANY):
+-    """answer the FM-1's read requests until it reports; -> 0 restored, else its error code"""
+-    last, idle, asked = time.monotonic(), DELAY["first"], 0
++    """answer the FM-1's read requests until it reports; -> 0 restored, else its error code. (OGS 2.3) A firmware that
++    writes in a second pass reads the file once more after its question: a transfer that breaks off from there on may
++    leave part of the backup in (MIXED; the FM-1's own report of it: PARTLY)"""
++    last, idle, asked, answered, second = time.monotonic(), DELAY["first"], 0, False, False
+     while True:
+         pkt = link.read(DELAY["poll"])
+         if pkt is None:
+             if link.lost:
+-                raise I.InstallError("lost", "the FM-1 was disconnected: nothing was changed unless it said so")
++                raise I.InstallError("lost", "the FM-1 was disconnected while " + MIXED if second else
++                                     "the FM-1 was disconnected: nothing was changed unless it said so")
+             if time.monotonic() - last > idle:
+-                raise I.InstallError("stopped", "the FM-1 stopped asking: nothing changed" if asked else
++                raise I.InstallError("stopped", "the FM-1 stopped asking while " + MIXED if second else
++                                     "the FM-1 stopped asking: nothing changed" if asked else
+                                      "the FM-1 does not answer (" + (f"an older {kind.name}, without restore?)"
+                                                                      if kind.named else "a firmware without restore?)"))
+             continue
+@@ -312,14 +320,18 @@ def serve(link, image, out, kind=ANY):
+                 print("\rreceived and checked. On the FM-1: RESTORE FROM USB? SEL yes, HOME no\033[K", file=out,
+                       flush=True)
+                 idle = DELAY["ask"]
++                answered = True
+                 continue
+             return 0 if addr == OK_ADDR else (addr & 0xFFFF) or 99
+         if n > I.MAXDATA or addr >= len(image):
+-            raise I.InstallError("badreq", f"the FM-1 asked for {addr:#x}+{n}, outside the backup")
++            raise I.InstallError("badreq", f"the FM-1 asked for {addr:#x}+{n}, outside the backup" +
++                                 (" while " + MIXED if second else ""))
++        second = answered                           # (a read after its question: the second pass, it writes)
+         data = image[addr:addr + n]
+         if not link.send(I.response(addr, data + bytes(n - len(data)), fl)):
+-            raise I.InstallError("lost", "the FM-1 was disconnected")
+-        print(f"\rsending {min(addr + n, len(image)) * 100 // len(image):3d}%\033[K", end="", file=out, flush=True)
++            raise I.InstallError("lost", "the FM-1 was disconnected" + (" while " + MIXED if second else ""))
++        print(f"\r{'writing' if second else 'sending'} {min(addr + n, len(image)) * 100 // len(image):3d}%\033[K", end="",
++              file=out, flush=True)
+ 
+ 
+ def errors(kind):
+@@ -330,7 +342,9 @@ def errors(kind):
+             4: "a part's header", 5: "a part's CRC-32 (a byte changed on the way)", 6: "the whole file's CRC-32",
+             7: "a flash erase", 8: "a flash write", 9: "the read-back (the flash does not hold what was written)",
+             10: f"{kind.who} is playing: STOP FIRST, then restore", 11: "answered HOME (no) on the FM-1",
+-            12: "writing the headers (the FM-1 finishes it when switched on again)"}
++            12: "writing the headers (the FM-1 finishes it when switched on again)",
++            13: "the transfer while the FM-1 was writing: part of the backup is in, the rest as it was (it says HALF "
++                "RESTORED until the same file is restored again)"}
+ 
+ 
+ def restore(backend, path, port=None, yes=False, ask=I.ask_tty, out=sys.stdout, kind=ANY):
+@@ -375,7 +389,7 @@ def restore(backend, path, port=None, yes=False, ask=I.ask_tty, out=sys.stdout,
+         return 1
+     if code:
+         print(f"error: not restored: {errors(kind).get(code, 'code %d' % code)}." +
+-              ("" if code == 12 else " Nothing changed."), file=sys.stderr)
++              ("" if code in (12, PARTLY) else " Nothing changed."), file=sys.stderr)
+         return 1
+     print(f"done: restored ({kind.who} reloaded what it saves)", file=out)
+     return 0
 diff --git a/tools/fm1_install.py b/tools/fm1_install.py
 index eb69903..f21dc2a 100755
 --- a/tools/fm1_install.py
@@ -2212,6 +4250,129 @@ index eb69903..f21dc2a 100755
  
  # seconds; the tests shorten them
  DELAY = {"open": 0.3, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,
+diff --git a/tools/fm1pkg_make.py b/tools/fm1pkg_make.py
+index a47fa2b..29c4598 100755
+--- a/tools/fm1pkg_make.py
++++ b/tools/fm1pkg_make.py
+@@ -11,11 +11,23 @@
+              app area 0x4000..: app_area_head, app.bin, the SDK cfg_tool.bin and
+              eq_cfg_hw.bin, the region descriptors; SFC-encrypted with the chip key
+   ota.bin    the Felucca update loader (firmware/loader)
++  extra-ADDR.bin  (OGS 2.3, after fm1-base 12f0a0d) with --extra FILE@ADDR (any number, in order): the app's read-only
++             data kept out of its image, for the two sectors [0xE5000, 0xE7000) of the plain window PLAT_XDATA1 that
++             the loader takes: raw bytes, padded to whole sectors with 0xFF, an entry of type 102 with the flash
++             address at byte 0x14 and the CRC16 of the padded bytes as every entry's. The loader writes them after the
++             app (felucca-bsp loader/ldr_core.c ldr_xres), each one's first sector last: the app's own header and sum
++             say whether it is whole. An older loader, and ota.c's step 1 of any version, pass over the entry
++  islands.bin  (OGS 2.3) with --islands FILE: more of the app's read-only data, for the islands — the half that ten of
++             OG Synth's saved objects gave up of their A/B sector pairs (app.h APP_STORE_HOME; the loader's table
++             LDR_ISL): 8 KiB a piece, piece k for island k, padded to whole islands with 0xFF, one entry of type 103.
++             The loader writes them last (ldr_isl), sending home first a copy an older firmware saved in one; the app
++             checks each island's sum against its own. No sector of the pack may start as a saved object's copy does
++             ("X0X0"), nor read as an update record ("AT" at byte 0xF06)
+ 
+ The SDK files come from the JieLi AC79 SDK (AC79_SDK, or --sdk).
+ All integrity checks in the format are CRC16 (poly 0x1021, init 0).
+ 
+-  fm1pkg_make.py APP.bin OTA.bin OUT.fwsc [--product FM-1_9XY] [--sdk DIR]
++  fm1pkg_make.py APP.bin OTA.bin OUT.fwsc [--product FM-1_9XY] [--sdk DIR] [--extra FILE@ADDR ...] [--islands FILE]
+ """
+ import argparse
+ import os
+@@ -30,6 +42,15 @@ KEY = 0x980F
+ FLASH_HDR = bytes.fromhex("20022f104cc900f00f001010a4ff4e5d0b41e0cd781dc856417fb367cf9f")
+ UFW_CHIP = b"AC791N"
+ SDK = None
++XRES_TYPE = 102                                      # an extra region (felucca-bsp loader/ldr_core.c LDR_XRES_TYPE)
++XRES_MAX = 4                                         # the loader writes the first four (LDR_XRES_MAX)
++RES_AT = 0x14                                        # the entry's byte with the region's flash address (LDR_RES_AT)
++XRES_WINDOWS = ((0xE5000, 0xE7000),)                 # where the loader lets one be (LDR_X1_LO, LDR_X1_HI)
++ISL_TYPE = 103                                       # (OGS 2.3) the islands' pack (ldr_core.c LDR_ISL_TYPE)
++ISL_N = 7                                            # the loader's islands (LDR_ISL_N), ISL_SIZE each
++ISL_SIZE = 0x2000
++ISL_AT = (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000, 0x9D000, 0xDD000)   # where the loader writes them (ldr_core.c LDR_ISL;
++                                                     # device/app.ld ISLE0-6; (OGS 2.3, miejsce: opcja 1) 5 and 6 added)
+ 
+ 
+ def _crc_table():
+@@ -147,13 +168,54 @@ def flash_image(app, key):
+     return bytes(f)
+ 
+ 
+-def ufw(flash, ota, product):
+-    files = [(0, "flash.bin", flash), (100, "ota.bin", ota)]
++def extra_region(d, base):
++    """an extra region's bytes padded to whole sectors, checked against its window; no sector of it may read as an
++    update record at +0xF00 ("AT" at 0xF06: the loader would stop there, and its last step erases such a sector)"""
++    d = d + b"\xFF" * (-len(d) % 0x1000)
++    if not d or base & 0xFFF or not any(lo <= base and base + len(d) <= hi for lo, hi in XRES_WINDOWS):
++        raise SystemExit(f"extra region: {len(d):#x} B at {base:#x}: whole sectors of [0xE5000, 0xE7000) only")
++    if any(d[s + 0xF06:s + 0xF08] == b"AT" for s in range(0, len(d), 0x1000)):
++        raise SystemExit(f"extra region at {base:#x}: \"AT\" at byte 0xF06 of a sector (an update record's mark)")
++    return d
++
++
++def islands_pack(d):
++    """(OGS 2.3) the islands' pack padded to whole islands, checked: ISL_N at most; no sector of it starts as a saved
++    object's copy does ("X0X0": the store reads the first bytes of an island's sector for one, device/storage.c), none
++    reads as an update record at +0xF00 ("AT" at 0xF06)"""
++    d = d + b"\xFF" * (-len(d) % ISL_SIZE)
++    if not d or len(d) > ISL_N * ISL_SIZE:
++        raise SystemExit(f"islands: {len(d):#x} B, the loader has {ISL_N} of {ISL_SIZE:#x} B")
++    for s in range(0, len(d), 0x1000):
++        if d[s:s + 4] == b"X0X0":
++            raise SystemExit(f"islands: \"X0X0\" at the start of sector {s >> 12} (a saved object's mark)")
++        if d[s + 0xF06:s + 0xF08] == b"AT":
++            raise SystemExit(f"islands: \"AT\" at byte 0xF06 of sector {s >> 12} (an update record's mark)")
++    return d
++
++
++def ufw(flash, ota, product, extras=(), islands=None):
++    """extras: (bytes, flash address) for each extra region, in the order the loader writes them; islands: the islands'
++    pack (OGS 2.3), written after them"""
++    files = [(0, "flash.bin", flash, 0), (100, "ota.bin", ota, 0)]
++    if len(extras) > XRES_MAX:
++        raise SystemExit(f"extra regions: {len(extras)}, the loader writes {XRES_MAX}")
++    spans = []
++    for d, base in extras:
++        d = extra_region(d, base)
++        if any(base < hi and lo < base + len(d) for lo, hi in spans):
++            raise SystemExit(f"extra region at {base:#x}: overlaps another")
++        spans.append((base, base + len(d)))
++        files.append((XRES_TYPE, f"extra-{base:05x}.bin", d, base))   # (a name each: tools key entries by name)
++    if islands:
++        files.append((ISL_TYPE, "islands.bin", islands_pack(islands), 0))
+     off, ents, data = 0x400, [], bytearray()
+-    for i, (typ, name, d) in enumerate(files):
++    for i, (typ, name, d, at) in enumerate(files):
+         off = (off + 0xFF) & ~0xFF
+         e = bytearray(0x50)
+         struct.pack_into("<HHHHIII", e, 0, typ, i, crc16(d), 0, off, len(d), (len(d) + 31) & ~31)
++        if typ == XRES_TYPE:
++            struct.pack_into("<I", e, RES_AT, at)
+         e[0x40:0x40 + len(name)] = name.encode()
+         ents.append((e, off, d))
+         off += len(d)
+@@ -195,10 +257,18 @@ def main():
+     ap.add_argument("--product", default="FM-1_900")
+     ap.add_argument("--key", type=lambda s: int(s, 0), default=KEY)
+     ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
++    ap.add_argument("--extra", action="append", default=[], metavar="FILE@ADDR",
++                    help="an extra region the loader writes after the app (whole sectors of [0xE5000, 0xE7000))")
++    ap.add_argument("--islands", type=Path, help="(OGS 2.3) the islands' pack: 8 KiB a piece, piece k for island k")
+     a = ap.parse_args()
+     global SDK
+     SDK = a.sdk
+-    pkg = ufw(flash_image(a.app.read_bytes(), a.key), a.ota.read_bytes(), a.product)
++    extras = []
++    for fa in a.extra:
++        f, _, at = fa.rpartition("@")
++        extras.append((Path(f).read_bytes(), int(at, 0)))
++    pkg = ufw(flash_image(a.app.read_bytes(), a.key), a.ota.read_bytes(), a.product, extras,
++              a.islands.read_bytes() if a.islands else None)
+     a.out.write_bytes(pkg)
+     print(f"package {a.out}: {len(pkg)} B, identity {a.product}, chip key {a.key:#06x}")
+ 
 diff --git a/tools/gen_font.py b/tools/gen_font.py
 index 71a57cd..706157b 100755
 --- a/tools/gen_font.py
@@ -2586,18 +4747,54 @@ index a0317e1..49a97d4 100755
              "EXTRA": "", "EXTRAS_JS": "const EXTRAS = [];",
              "TERMINAL": "You can also back up from a terminal. Run <code>python3 tools/fm1_backup.py</code> in fm1-base's "
 diff --git a/web/backup/index.html b/web/backup/index.html
-index f3e945c..81a2e66 100644
+index f3e945c..31aed75 100644
 --- a/web/backup/index.html
 +++ b/web/backup/index.html
-@@ -117,6 +117,7 @@ const PB = (() => {
+@@ -87,9 +87,9 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
+ 
+ <section class="card" aria-labelledby="rh">
+   <h2 id="rh">Restore</h2>
+-  <p>This puts a backup back on {{NAME}}, and it <b>replaces everything</b> there. Stop {{NAME}} first. {{NAME}} checks the
+-  whole file before anything changes. Then its screen asks <b>RESTORE FROM USB?</b> Press <kbd>SEL</kbd> on the FM-1 to restore, or
+-  <kbd>HOME</kbd> to keep what you have.</p>
++  <p>This puts a backup back on {{NAME}}, and it <b>replaces everything</b> there. Stop {{NAME}} first. The page first saves
++  what is on the FM-1 now to your downloads. {{NAME}} checks the whole file before anything changes. Then its screen asks
++  <b>RESTORE FROM USB?</b> Press <kbd>SEL</kbd> on the FM-1 to restore, or <kbd>HOME</kbd> to keep what you have.</p>
+   <div class="row">
+     <label class="pick">Choose a backup&hellip;<input type="file" id="file" accept=".{{EXT}}" aria-describedby="fileInfo"></label>
+     <button id="restore" class="primary" type="button" disabled>Restore</button>
+@@ -99,8 +99,9 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
+ 
+ <ul class="small">
+   <li>A backup doesn't hold the button calibration: it belongs to the FM-1.</li>{{EXTRA}}
+-  <li>A cut cable or a damaged file changes nothing. Even a power cut during the write leaves either what was there or
+-    the backup, never a mix.</li>
++  <li>A damaged file changes nothing, and neither does a cable cut before you press <kbd>SEL</kbd>. Keep the cable in
++    while {{NAME}} writes: if the cable or the power is cut then, each part is either as it was or as in the backup, and
++    when only some got in, {{NAME}} says <b>HALF RESTORED</b> until you restore the same file again.</li>
+   <li>The browser asks once for permission to use MIDI with SysEx. Allow it, and close other apps that use the FM-1's MIDI first.</li>
+   <li>{{TERMINAL}}</li>
+ </ul>
+@@ -115,8 +116,9 @@ const PB = (() => {
+   const OK_ADDR = 0xC0000000, ASK_ADDR = 0xC1000000, FAIL_ADDR = 0xCF000000;
+   const NAME = FW.name, MAGIC = [...FW.magic].map((c) => c.charCodeAt(0)), VERSION = FW.version;   // app.h's
    const HEAD = 16, REC = 8, PAYLOAD_MAX = 3840, MAXDATA = 512;
-   const PLAYING = 10, DECLINED = 11;
+-  const PLAYING = 10, DECLINED = 11;
++  const PLAYING = 10, DECLINED = 11, PARTLY = 13;
    const ID = FW.id;                                                // the firmware's package identity (its prefix)
 +  const IDS = ID.split("|");                                       // OGS 1.6.3: and its old ones ("FM-1_1313|FM-1_11")
    const DELAY = { poll: 500, idle: 10000, ask: 75000, first: 3000, hs: 1000 };   // ms, as fm1_backup.py
    const ERRORS = {
      1: "the file's size", 2: "the transfer (a piece of the file did not arrive)", 3: "the file's head",
-@@ -293,7 +294,7 @@ const PB = (() => {
+@@ -124,6 +126,7 @@ const PB = (() => {
+     7: `erasing ${NAME}'s memory`, 8: `writing ${NAME}'s memory`, 9: "reading back what was written",
+     10: `${NAME} is playing`, 11: "HOME was pressed on the FM-1",
+     12: `writing the last step (${NAME} finishes it when it's switched on again)`,
++    13: "the transfer while the FM-1 was writing (part of the backup is in)",
+   };
+ 
+   function fail(code, msg) { const e = new Error(msg); e.code = code; return e; }
+@@ -293,7 +296,7 @@ const PB = (() => {
        try { await input.open(); await output.open(); } catch (_) { continue; }
        const link = makeLink(input, output);
        const id = await handshake(link);
@@ -2606,26 +4803,204 @@ index f3e945c..81a2e66 100644
        if (id) other = other || id;
        link.close();
      }
-@@ -448,7 +449,16 @@ $("backup").addEventListener("click", async () => {
-     dev = await connect();
-     say(`Receiving the backup from ${esc(FW.name)}&hellip;`);
-     progress(0);
+@@ -336,18 +339,26 @@ const PB = (() => {
+   }
+ 
+   // send a checked backup image: answer the FM-1's reads until it reports -> 0 restored, else its code (PLAYING, DECLINED, ...)
++  // (OGS 2.3) A firmware that writes in a second pass reads the file once more after its question: onEvent "write" at its
++  // first read, and its "progress" with a third argument, true. A transfer that breaks off from there on may leave part of
++  // the backup in (the error's partly; the FM-1's own report of it: PARTLY)
+   async function restore(link, image, onEvent = () => {}) {
+     parse(image);                                                  // (the page checked it already: never send a bad one)
+     link.drain();
+     link.send(frame(RS_REQ, [...le32(image.length), ...le32(crc32(image))]));
+-    let last = Date.now(), idle = DELAY.first, asked = 0;
++    let last = Date.now(), idle = DELAY.first, asked = 0, answered = false, second = false;
++    const end = (code, msg, clean) => {
++      const e = fail(code, `${msg} ${second ? `Part of the backup may be on the FM-1, and the rest as it was: restore the same file again.` : clean}`);
++      e.partly = second;
++      return e;
++    };
+     for (;;) {
+       const pkt = await link.read(DELAY.poll);
+       if (!pkt) {
+-        if (link.lost) throw fail("lost", `The FM-1 was disconnected. Nothing changed, unless ${NAME} said RESTORED.`);
++        if (link.lost) throw end("lost", second ? "The FM-1 was disconnected while it was writing." : "The FM-1 was disconnected.", `Nothing changed, unless ${NAME} said RESTORED.`);
+         if (Date.now() - last > idle) {
+-          throw fail("stopped", asked ? `${NAME} stopped asking for the file. Nothing changed.`
+-                                      : `${NAME} didn't answer. If it's an older ${NAME} without restore, update it on the Install page.`);
++          throw asked ? end("stopped", second ? `${NAME} stopped asking for the file while it was writing.` : `${NAME} stopped asking for the file.`, "Nothing changed.")
++                      : fail("stopped", `${NAME} didn't answer. If it's an older ${NAME} without restore, update it on the Install page.`);
+         }
+         continue;
+       }
+@@ -357,18 +368,19 @@ const PB = (() => {
+       const top = (r.addr & 0xFF000000) >>> 0;
+       if (top === OK_ADDR || top === FAIL_ADDR || top === ASK_ADDR) {
+         link.send(response(r.addr, [0x73, 0x75, 0x63, 0x63, 0x65, 0x73, 0x73, 0], r.fl));   // "success\0"
+-        if (r.addr === ASK_ADDR) { idle = DELAY.ask; onEvent("ask"); continue; }
++        if (r.addr === ASK_ADDR) { idle = DELAY.ask; answered = true; onEvent("ask"); continue; }
+         return r.addr === OK_ADDR ? 0 : (r.addr & 0xFFFF) || 99;
+       }
+-      if (r.len > MAXDATA || r.addr >= image.length) throw fail("badreq", `${NAME} asked for a part outside the file (${r.addr.toString(16)}+${r.len}). Nothing changed.`);
++      if (r.len > MAXDATA || r.addr >= image.length) throw end("badreq", `${NAME} asked for a part outside the file (${r.addr.toString(16)}+${r.len}).`, "Nothing changed.");
++      if (answered && !second) { second = true; onEvent("write"); }
+       const data = Array.from(image.subarray(r.addr, r.addr + r.len));
+       while (data.length < r.len) data.push(0);
+-      if (!link.send(response(r.addr, data, r.fl))) throw fail("lost", "The FM-1 was disconnected. Nothing changed.");
+-      onEvent("progress", Math.min(r.addr + r.len, image.length) * 100 / image.length);
++      if (!link.send(response(r.addr, data, r.fl))) throw end("lost", "The FM-1 was disconnected.", "Nothing changed.");
++      onEvent("progress", Math.min(r.addr + r.len, image.length) * 100 / image.length, second);
+     }
+   }
+ 
+-  return { HS_QUERY, RS_REQ, BU_REQ, BU_END, OK_ADDR, ASK_ADDR, FAIL_ADDR, VERSION, PLAYING, DECLINED, ID, NAME, MAGIC, DELAY, ERRORS,
++  return { HS_QUERY, RS_REQ, BU_REQ, BU_END, OK_ADDR, ASK_ADDR, FAIL_ADDR, VERSION, PLAYING, DECLINED, PARTLY, ID, NAME, MAGIC, DELAY, ERRORS,
+            pack7, unpack7, crc32, frame, parseFrame, response, parseRequest, parseIdentity, parse, split, join, summary, find, backup,
+            restore };
+ })();
+@@ -440,16 +452,23 @@ async function connect() {
+ }
+ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+ 
+-$("backup").addEventListener("click", async () => {
+-  if (busy) return;
+-  setBusy(true);
+-  let dev = null;
+-  try {
+-    dev = await connect();
+-    say(`Receiving the backup from ${esc(FW.name)}&hellip;`);
+-    progress(0);
 -    const { image, flags } = await PB.backup(dev.link, (n) => { sayProgress(`Receiving the backup: ${n.toLocaleString("en")} bytes`); bar.removeAttribute("value"); });
-+    let image, flags;
-+    for (let tries = 1; ; tries++) {   // a piece lost on the way (rare): the whole backup again, three times at most
-+      try {
-+        ({ image, flags } = await PB.backup(dev.link, (n) => { sayProgress(`Receiving the backup: ${n.toLocaleString("en")} bytes`); bar.removeAttribute("value"); }));
-+        break;
-+      } catch (e) {
-+        if ((e.code !== "lost" && e.code !== "stopped") || dev.link.lost || tries >= 3) throw e;
-+        say(`A piece went missing on the way. Trying again (${tries + 1} of 3)&hellip;`);
-+      }
+-    const sections = [];
++// everything the FM-1 holds, as a backup file's bytes: its objects, then EXTRAS' sections (the Back up button, and a
++// restore before it sends anything: stem "backup" or "before-restore", the latter's name with the time)
++async function takeBackup(dev, stem, lead) {
++  say(`${lead} from ${esc(FW.name)}&hellip;`);
++  progress(0);
++  let image, flags;
++  for (let tries = 1; ; tries++) {   // a piece lost on the way (rare): the whole backup again, three times at most
++    try {
++      ({ image, flags } = await PB.backup(dev.link, (n) => { sayProgress(`${lead}: ${n.toLocaleString("en")} bytes`); bar.removeAttribute("value"); }));
++      break;
++    } catch (e) {
++      if ((e.code !== "lost" && e.code !== "stopped") || dev.link.lost || tries >= 3) throw e;
++      say(`A piece went missing on the way. Trying again (${tries + 1} of 3)&hellip;`);
 +    }
-     const sections = [];
++  }
++  const sections = [];
++  if (stem === "backup" || !(flags & 1))                      // (before a restore, playing: refused there, nothing more to fetch)
      for (const ex of EXTRAS) {
        say(`Receiving ${esc(ex.what)} from ${esc(FW.name)}&hellip;`);
+       lastPct = -100;
+@@ -457,14 +476,27 @@ $("backup").addEventListener("click", async () => {
+       const data = await ex.backup(dev.link, (f) => { sayProgress(`Receiving ${esc(ex.what)}: ${Math.floor(f * 100)} percent`, Math.floor(f * 100)); progress(f * 100); });
+       sections.push({ tag: ex.tag, data, ex });
+     }
+-    const file = PB.join(image, sections);
+-    const d = new Date(), pad = (v) => String(v).padStart(2, "0");
+-    const name = `${FW.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${FW.ext}`;
+-    const url = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
+-    const a = document.createElement("a");
+-    a.href = url; a.download = name;
+-    document.body.append(a); a.click(); a.remove();
+-    setTimeout(() => URL.revokeObjectURL(url), 60000);
++  const d = new Date(), pad = (v) => String(v).padStart(2, "0");
++  const name = `${FW.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${stem}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
++    `${stem === "backup" ? "" : `-${pad(d.getHours())}${pad(d.getMinutes())}`}.${FW.ext}`;
++  return { file: PB.join(image, sections), name, image, flags, sections };
++}
++function download(file, name) {
++  const url = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
++  const a = document.createElement("a");
++  a.href = url; a.download = name;
++  document.body.append(a); a.click(); a.remove();
++  setTimeout(() => URL.revokeObjectURL(url), 60000);
++}
++
++$("backup").addEventListener("click", async () => {
++  if (busy) return;
++  setBusy(true);
++  let dev = null;
++  try {
++    dev = await connect();
++    const { file, name, image, flags, sections } = await takeBackup(dev, "backup", "Receiving the backup");
++    download(file, name);
+     progress(null);
+     say(`Done. <b>${esc(name)}</b> is in your downloads. It holds ${esc(PB.summary(PB.parse(image).objs))}` +
+         sections.map((s) => `, and ${esc(s.ex.check(s.data))}`).join("") + "." +
+@@ -506,20 +538,44 @@ $("file").addEventListener("change", async (e) => {
+ 
+ $("restore").addEventListener("click", async () => {
+   if (busy || !picked) return;
+-  if (!confirm(`Replace everything on ${FW.name} with ${picked.name}?\n\n${FW.name} asks too, on its screen.`)) return;
++  if (!confirm(`Replace everything on ${FW.name} with ${picked.name}?\n\nFirst this page saves what is on the FM-1 now to your downloads. ${FW.name} asks too, on its screen.`)) return;
+   setBusy(true);
+-  let dev = null;
++  let dev = null, kept = "";
+   try {
+     dev = await connect();
++    // (OGS 2.3) what the FM-1 holds now, into the downloads before anything is sent: a restore that breaks off while the
++    // FM-1 writes leaves part of the backup in, and this file is the way back to what was there
++    try {
++      const b = await takeBackup(dev, "before-restore", "First saving what is on the FM-1 now");
++      if (b.flags & 1) {
++        progress(null);
++        say(`<b>STOP FIRST.</b> ${esc(FW.name)} is playing. Press <kbd>PLAY</kbd> on the FM-1 to stop it, then press Restore again. Nothing changed.`, "err");
++        return;
++      }
++      download(b.file, b.name);
++      kept = ` What was on the FM-1 before is in your downloads: <b>${esc(b.name)}</b>.`;
++    } catch (e) {
++      progress(null);
++      if (dev.link.lost) throw e;
++      if (!confirm(`What is on the FM-1 now could not be saved first:\n${e.message}\n\nRestore anyway?`)) {
++        say("Not restored. Nothing changed.");
++        return;
++      }
++    }
+     say(`Sending the backup to ${esc(FW.name)}&hellip;`);
+     lastPct = -100;
+     progress(0);
+-    const code = await PB.restore(dev.link, picked.image, (what, pct) => {
+-      if (what === "progress") { sayProgress(`Sending the backup: ${Math.floor(pct)} percent`, Math.floor(pct)); progress(pct); }
++    const code = await PB.restore(dev.link, picked.image, (what, pct, writing) => {
++      if (what === "progress") { sayProgress(`${writing ? "Writing" : "Sending"} the backup: ${Math.floor(pct)} percent`, Math.floor(pct)); progress(pct); }
+       if (what === "ask") {
+         progress(100);
+         say(`Sent and checked. ${esc(FW.name)} now asks <b>RESTORE FROM USB?</b> on the FM-1. Press <kbd>SEL</kbd> to restore, or <kbd>HOME</kbd> to keep what you have.`, "ask");
+       }
++      if (what === "write") {
++        lastPct = -100;
++        progress(0);
++        say(`${esc(FW.name)} is writing the backup: it reads the file once more. Keep the cable in&hellip;`);
++      }
+     });
+     progress(null);
+     if (code === 0 && picked.sections.length) {
+@@ -534,14 +590,15 @@ $("restore").addEventListener("click", async () => {
+         }
+       }
+       progress(null);
+-      say(`Done. ${esc(FW.name)} restored the backup and ${esc(picked.sections.map((s) => s.ex.what).join(" and "))}, and reloaded everything.`);
+-    } else if (code === 0) say(`Done. ${esc(FW.name)} restored the backup and reloaded everything.`);
++      say(`Done. ${esc(FW.name)} restored the backup and ${esc(picked.sections.map((s) => s.ex.what).join(" and "))}, and reloaded everything.${kept}`);
++    } else if (code === 0) say(`Done. ${esc(FW.name)} restored the backup and reloaded everything.${kept}`);
+     else if (code === PB.PLAYING) say(`<b>STOP FIRST.</b> ${esc(FW.name)} is playing. Press <kbd>PLAY</kbd> on the FM-1 to stop it, then press Restore again. Nothing changed.`, "err");
+-    else if (code === PB.DECLINED) say("Not restored. Someone pressed <kbd>HOME</kbd> on the FM-1, or nobody answered within a minute. Nothing changed.", "err");
+-    else say(`Not restored. There was a problem with ${esc(PB.ERRORS[code] || "code " + code)}.` + (code === 12 ? "" : " Nothing changed. Try again."), "err");
++    else if (code === PB.DECLINED) say(`Not restored. Someone pressed <kbd>HOME</kbd> on the FM-1, or nobody answered within a minute. Nothing changed.${kept}`, "err");
++    else if (code === PB.PARTLY) say(`<b>Half restored.</b> The transfer broke off while ${esc(FW.name)} was writing: part of the backup is on the FM-1, and the rest is as it was. Press Restore again with the same file to finish. Until then ${esc(FW.name)} says HALF RESTORED when it starts.${kept}`, "err");
++    else say(`Not restored. There was a problem with ${esc(PB.ERRORS[code] || "code " + code)}.` + (code === 12 ? "" : " Nothing changed. Try again.") + kept, "err");
+   } catch (e) {
+     progress(null);
+-    say(esc(e.message), "err");
++    say(esc(e.message) + kept, "err");
+   } finally {
+     if (dev) dev.link.close();
+     setBusy(false);
 diff --git a/web/emu/emu_web.c b/web/emu/emu_web.c
-index 4e182de..a02d6f7 100644
+index 4e182de..1ce9184 100644
 --- a/web/emu/emu_web.c
 +++ b/web/emu/emu_web.c
 @@ -108,7 +108,7 @@ __attribute__((used, visibility("default"))) void web_enc(int role, int32_t n)
@@ -2637,6 +5012,19 @@ index 4e182de..a02d6f7 100644
  __attribute__((used, visibility("default"))) uint32_t web_lit_buttons(void) { return lit_btn; }
  __attribute__((used, visibility("default"))) uint32_t web_lit_keys(void) { return lit_keys; }
  __attribute__((used, visibility("default"))) uint32_t web_dim_buttons(void) { return dim_btn; }
+@@ -142,6 +142,12 @@ __attribute__((used, visibility("default"))) void web_store_set_len(uint32_t obj
+ __attribute__((used, visibility("default"))) uint32_t web_store_writes(void) { return store_writes; }
+ __attribute__((used, visibility("default"))) uint32_t web_nobj(void) { return OBJ_NOBJ; }
+ __attribute__((used, visibility("default"))) uint32_t web_store_max(void) { return PLAT_STORE_MAX; }
++/* OGS (2.3): a test's hands on what a script has (host/plat_host.c): restore_torn N, expect await_install */
++__attribute__((used, visibility("default"))) int web_restore_torn(int v) { if (v >= 0) sim_torn = v != 0; return sim_torn; }   /* (v < 0: asks) */
++__attribute__((used, visibility("default"))) int web_await_install(void) { return sim_await; }
++/* OGS (2.3, miejsce M4): expect app_stop (the data area's erases before plat_app_stop; -1: not called), expect data_erases */
++__attribute__((used, visibility("default"))) int web_app_stop(void) { return sim_stop; }
++__attribute__((used, visibility("default"))) int web_data_erases(void) { return sim_erases; }
+ 
+ #ifdef APP_WEB
+ #include "web.c"                        /* the app's own exports for its page (app.h APP_WEB) */
 diff --git a/web/fm1ota.js b/web/fm1ota.js
 index 482c784..5937592 100644
 --- a/web/fm1ota.js

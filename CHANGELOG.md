@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.0.0 — 2026-12-11
+Źródła MPL OG Synth 3.0.0 „Twenty”: dwa nowe silniki (88BASS, VECTOR — 20 silników), PERFORM 2 (25 przejść na cały miks, edycja),
+ulubione, wibrato na nucie, BUFFER 256-2048, EQ, DELAY i REVERB z nowymi trybami, DRIVE HQ i SATURATION HQ (30 efektów), czystsze
+brzmienie, zapis w czasie grania — zmiany głównie w części własnej, której tu nie ma; tu app.c, app.h (numer wersji), fm1.toml,
+app/docs/MANUAL.md, app/site/landing.md (20 silników), app/web/backup.html i łatki fm1-base / felucca-bsp (wyspy kodu i danych
+we flashu, dodatkowy RAM). Pliki = tag v3.0.0 OG-Synth; w komentarzach app.c bez nazw gałęzi roboczych. fmhub.json: 20 silników, 30 efektów.
+
 ## v2.2.0 — 2026-11-30
 Źródła MPL OG Synth 2.2.0 „Headroom”: to samo brzmienie za dużo mniej procesora, MULTI po 8 nut na ścieżkę, limit mocy efektów
 (CPU LIMIT zamiast NO CPU), ochrona przed przeciążeniem, UNDO w nagrywaniu, NOTES (K3 przesuwa, GRID 1/64 i NONE), CHANCE A:B,

@@ -87,9 +87,9 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
 
 <section class="card" aria-labelledby="rh">
   <h2 id="rh">Restore</h2>
-  <p>This puts a backup back on OG Synth, and it <b>replaces everything</b> there. Stop OG Synth first. OG Synth checks the
-  whole file before anything changes. Then its screen asks <b>RESTORE FROM USB?</b> Press <kbd>SEL</kbd> on the FM-1 to restore, or
-  <kbd>HOME</kbd> to keep what you have.</p>
+  <p>This puts a backup back on OG Synth, and it <b>replaces everything</b> there. Stop OG Synth first. The page first saves
+  what is on the FM-1 now to your downloads. OG Synth checks the whole file before anything changes. Then its screen asks
+  <b>RESTORE FROM USB?</b> Press <kbd>SEL</kbd> on the FM-1 to restore, or <kbd>HOME</kbd> to keep what you have.</p>
   <div class="row">
     <label class="pick">Choose a backup&hellip;<input type="file" id="file" accept=".ogsbak" aria-describedby="fileInfo"></label>
     <button id="restore" class="primary" type="button" disabled>Restore</button>
@@ -99,8 +99,9 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
 
 <ul class="small">
   <li>A backup doesn't hold the button calibration: it belongs to the FM-1.</li>
-  <li>A cut cable or a damaged file changes nothing. Even a power cut during the write leaves either what was there or
-    the backup, never a mix.</li>
+  <li>A damaged file changes nothing, and neither does a cable cut before you press <kbd>SEL</kbd>. Keep the cable in
+    while OG Synth writes: if the cable or the power is cut then, each part is either as it was or as in the backup, and
+    when only some got in, OG Synth says <b>HALF RESTORED</b> until you restore the same file again.</li>
   <li>The browser asks once for permission to use MIDI with SysEx. Allow it, and close other apps that use the FM-1's MIDI first.</li>
   <li>From a terminal: <code>python tools/fm1_backup.py backup FILE --magic OGS1 --port "OG Synth"</code> in fm1-base (presets and settings only: the banks, patterns, tables and samples come with this page).</li>
 </ul>
@@ -115,7 +116,7 @@ const PB = (() => {
   const OK_ADDR = 0xC0000000, ASK_ADDR = 0xC1000000, FAIL_ADDR = 0xCF000000;
   const NAME = FW.name, MAGIC = [...FW.magic].map((c) => c.charCodeAt(0)), VERSION = FW.version;   // app.h's
   const HEAD = 16, REC = 8, PAYLOAD_MAX = 3840, MAXDATA = 512;
-  const PLAYING = 10, DECLINED = 11;
+  const PLAYING = 10, DECLINED = 11, PARTLY = 13;
   const ID = FW.id;                                                // the firmware's package identity (its prefix)
   const IDS = ID.split("|");                                       // OGS 1.6.3: and its old ones ("FM-1_1313|FM-1_11")
   const DELAY = { poll: 500, idle: 10000, ask: 75000, first: 3000, hs: 1000 };   // ms, as fm1_backup.py
@@ -125,6 +126,7 @@ const PB = (() => {
     7: `erasing ${NAME}'s memory`, 8: `writing ${NAME}'s memory`, 9: "reading back what was written",
     10: `${NAME} is playing`, 11: "HOME was pressed on the FM-1",
     12: `writing the last step (${NAME} finishes it when it's switched on again)`,
+    13: "the transfer while the FM-1 was writing (part of the backup is in)",
   };
 
   function fail(code, msg) { const e = new Error(msg); e.code = code; return e; }
@@ -337,18 +339,26 @@ const PB = (() => {
   }
 
   // send a checked backup image: answer the FM-1's reads until it reports -> 0 restored, else its code (PLAYING, DECLINED, ...)
+  // (OGS 2.3) A firmware that writes in a second pass reads the file once more after its question: onEvent "write" at its
+  // first read, and its "progress" with a third argument, true. A transfer that breaks off from there on may leave part of
+  // the backup in (the error's partly; the FM-1's own report of it: PARTLY)
   async function restore(link, image, onEvent = () => {}) {
     parse(image);                                                  // (the page checked it already: never send a bad one)
     link.drain();
     link.send(frame(RS_REQ, [...le32(image.length), ...le32(crc32(image))]));
-    let last = Date.now(), idle = DELAY.first, asked = 0;
+    let last = Date.now(), idle = DELAY.first, asked = 0, answered = false, second = false;
+    const end = (code, msg, clean) => {
+      const e = fail(code, `${msg} ${second ? `Part of the backup may be on the FM-1, and the rest as it was: restore the same file again.` : clean}`);
+      e.partly = second;
+      return e;
+    };
     for (;;) {
       const pkt = await link.read(DELAY.poll);
       if (!pkt) {
-        if (link.lost) throw fail("lost", `The FM-1 was disconnected. Nothing changed, unless ${NAME} said RESTORED.`);
+        if (link.lost) throw end("lost", second ? "The FM-1 was disconnected while it was writing." : "The FM-1 was disconnected.", `Nothing changed, unless ${NAME} said RESTORED.`);
         if (Date.now() - last > idle) {
-          throw fail("stopped", asked ? `${NAME} stopped asking for the file. Nothing changed.`
-                                      : `${NAME} didn't answer. If it's an older ${NAME} without restore, update it on the Install page.`);
+          throw asked ? end("stopped", second ? `${NAME} stopped asking for the file while it was writing.` : `${NAME} stopped asking for the file.`, "Nothing changed.")
+                      : fail("stopped", `${NAME} didn't answer. If it's an older ${NAME} without restore, update it on the Install page.`);
         }
         continue;
       }
@@ -358,18 +368,19 @@ const PB = (() => {
       const top = (r.addr & 0xFF000000) >>> 0;
       if (top === OK_ADDR || top === FAIL_ADDR || top === ASK_ADDR) {
         link.send(response(r.addr, [0x73, 0x75, 0x63, 0x63, 0x65, 0x73, 0x73, 0], r.fl));   // "success\0"
-        if (r.addr === ASK_ADDR) { idle = DELAY.ask; onEvent("ask"); continue; }
+        if (r.addr === ASK_ADDR) { idle = DELAY.ask; answered = true; onEvent("ask"); continue; }
         return r.addr === OK_ADDR ? 0 : (r.addr & 0xFFFF) || 99;
       }
-      if (r.len > MAXDATA || r.addr >= image.length) throw fail("badreq", `${NAME} asked for a part outside the file (${r.addr.toString(16)}+${r.len}). Nothing changed.`);
+      if (r.len > MAXDATA || r.addr >= image.length) throw end("badreq", `${NAME} asked for a part outside the file (${r.addr.toString(16)}+${r.len}).`, "Nothing changed.");
+      if (answered && !second) { second = true; onEvent("write"); }
       const data = Array.from(image.subarray(r.addr, r.addr + r.len));
       while (data.length < r.len) data.push(0);
-      if (!link.send(response(r.addr, data, r.fl))) throw fail("lost", "The FM-1 was disconnected. Nothing changed.");
-      onEvent("progress", Math.min(r.addr + r.len, image.length) * 100 / image.length);
+      if (!link.send(response(r.addr, data, r.fl))) throw end("lost", "The FM-1 was disconnected.", "Nothing changed.");
+      onEvent("progress", Math.min(r.addr + r.len, image.length) * 100 / image.length, second);
     }
   }
 
-  return { HS_QUERY, RS_REQ, BU_REQ, BU_END, OK_ADDR, ASK_ADDR, FAIL_ADDR, VERSION, PLAYING, DECLINED, ID, NAME, MAGIC, DELAY, ERRORS,
+  return { HS_QUERY, RS_REQ, BU_REQ, BU_END, OK_ADDR, ASK_ADDR, FAIL_ADDR, VERSION, PLAYING, DECLINED, PARTLY, ID, NAME, MAGIC, DELAY, ERRORS,
            pack7, unpack7, crc32, frame, parseFrame, response, parseRequest, parseIdentity, parse, split, join, summary, find, backup,
            restore };
 })();
@@ -544,25 +555,23 @@ async function connect() {
 }
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-$("backup").addEventListener("click", async () => {
-  if (busy) return;
-  setBusy(true);
-  let dev = null;
-  try {
-    dev = await connect();
-    say(`Receiving the backup from ${esc(FW.name)}&hellip;`);
-    progress(0);
-    let image, flags;
-    for (let tries = 1; ; tries++) {   // a piece lost on the way (rare): the whole backup again, three times at most
-      try {
-        ({ image, flags } = await PB.backup(dev.link, (n) => { sayProgress(`Receiving the backup: ${n.toLocaleString("en")} bytes`); bar.removeAttribute("value"); }));
-        break;
-      } catch (e) {
-        if ((e.code !== "lost" && e.code !== "stopped") || dev.link.lost || tries >= 3) throw e;
-        say(`A piece went missing on the way. Trying again (${tries + 1} of 3)&hellip;`);
-      }
+// everything the FM-1 holds, as a backup file's bytes: its objects, then EXTRAS' sections (the Back up button, and a
+// restore before it sends anything: stem "backup" or "before-restore", the latter's name with the time)
+async function takeBackup(dev, stem, lead) {
+  say(`${lead} from ${esc(FW.name)}&hellip;`);
+  progress(0);
+  let image, flags;
+  for (let tries = 1; ; tries++) {   // a piece lost on the way (rare): the whole backup again, three times at most
+    try {
+      ({ image, flags } = await PB.backup(dev.link, (n) => { sayProgress(`${lead}: ${n.toLocaleString("en")} bytes`); bar.removeAttribute("value"); }));
+      break;
+    } catch (e) {
+      if ((e.code !== "lost" && e.code !== "stopped") || dev.link.lost || tries >= 3) throw e;
+      say(`A piece went missing on the way. Trying again (${tries + 1} of 3)&hellip;`);
     }
-    const sections = [];
+  }
+  const sections = [];
+  if (stem === "backup" || !(flags & 1))                      // (before a restore, playing: refused there, nothing more to fetch)
     for (const ex of EXTRAS) {
       say(`Receiving ${esc(ex.what)} from ${esc(FW.name)}&hellip;`);
       lastPct = -100;
@@ -570,14 +579,27 @@ $("backup").addEventListener("click", async () => {
       const data = await ex.backup(dev.link, (f) => { sayProgress(`Receiving ${esc(ex.what)}: ${Math.floor(f * 100)} percent`, Math.floor(f * 100)); progress(f * 100); });
       sections.push({ tag: ex.tag, data, ex });
     }
-    const file = PB.join(image, sections);
-    const d = new Date(), pad = (v) => String(v).padStart(2, "0");
-    const name = `${FW.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-backup-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.${FW.ext}`;
-    const url = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
-    const a = document.createElement("a");
-    a.href = url; a.download = name;
-    document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  const d = new Date(), pad = (v) => String(v).padStart(2, "0");
+  const name = `${FW.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${stem}-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
+    `${stem === "backup" ? "" : `-${pad(d.getHours())}${pad(d.getMinutes())}`}.${FW.ext}`;
+  return { file: PB.join(image, sections), name, image, flags, sections };
+}
+function download(file, name) {
+  const url = URL.createObjectURL(new Blob([file], { type: "application/octet-stream" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+$("backup").addEventListener("click", async () => {
+  if (busy) return;
+  setBusy(true);
+  let dev = null;
+  try {
+    dev = await connect();
+    const { file, name, image, flags, sections } = await takeBackup(dev, "backup", "Receiving the backup");
+    download(file, name);
     progress(null);
     say(`Done. <b>${esc(name)}</b> is in your downloads. It holds ${esc(PB.summary(PB.parse(image).objs))}` +
         sections.map((s) => `, and ${esc(s.ex.check(s.data))}`).join("") + "." +
@@ -619,19 +641,43 @@ $("file").addEventListener("change", async (e) => {
 
 $("restore").addEventListener("click", async () => {
   if (busy || !picked) return;
-  if (!confirm(`Replace everything on ${FW.name} with ${picked.name}?\n\n${FW.name} asks too, on its screen.`)) return;
+  if (!confirm(`Replace everything on ${FW.name} with ${picked.name}?\n\nFirst this page saves what is on the FM-1 now to your downloads. ${FW.name} asks too, on its screen.`)) return;
   setBusy(true);
-  let dev = null;
+  let dev = null, kept = "";
   try {
     dev = await connect();
+    // (OGS 2.3) what the FM-1 holds now, into the downloads before anything is sent: a restore that breaks off while the
+    // FM-1 writes leaves part of the backup in, and this file is the way back to what was there
+    try {
+      const b = await takeBackup(dev, "before-restore", "First saving what is on the FM-1 now");
+      if (b.flags & 1) {
+        progress(null);
+        say(`<b>STOP FIRST.</b> ${esc(FW.name)} is playing. Press <kbd>PLAY</kbd> on the FM-1 to stop it, then press Restore again. Nothing changed.`, "err");
+        return;
+      }
+      download(b.file, b.name);
+      kept = ` What was on the FM-1 before is in your downloads: <b>${esc(b.name)}</b>.`;
+    } catch (e) {
+      progress(null);
+      if (dev.link.lost) throw e;
+      if (!confirm(`What is on the FM-1 now could not be saved first:\n${e.message}\n\nRestore anyway?`)) {
+        say("Not restored. Nothing changed.");
+        return;
+      }
+    }
     say(`Sending the backup to ${esc(FW.name)}&hellip;`);
     lastPct = -100;
     progress(0);
-    const code = await PB.restore(dev.link, picked.image, (what, pct) => {
-      if (what === "progress") { sayProgress(`Sending the backup: ${Math.floor(pct)} percent`, Math.floor(pct)); progress(pct); }
+    const code = await PB.restore(dev.link, picked.image, (what, pct, writing) => {
+      if (what === "progress") { sayProgress(`${writing ? "Writing" : "Sending"} the backup: ${Math.floor(pct)} percent`, Math.floor(pct)); progress(pct); }
       if (what === "ask") {
         progress(100);
         say(`Sent and checked. ${esc(FW.name)} now asks <b>RESTORE FROM USB?</b> on the FM-1. Press <kbd>SEL</kbd> to restore, or <kbd>HOME</kbd> to keep what you have.`, "ask");
+      }
+      if (what === "write") {
+        lastPct = -100;
+        progress(0);
+        say(`${esc(FW.name)} is writing the backup: it reads the file once more. Keep the cable in&hellip;`);
       }
     });
     progress(null);
@@ -647,14 +693,15 @@ $("restore").addEventListener("click", async () => {
         }
       }
       progress(null);
-      say(`Done. ${esc(FW.name)} restored the backup and ${esc(picked.sections.map((s) => s.ex.what).join(" and "))}, and reloaded everything.`);
-    } else if (code === 0) say(`Done. ${esc(FW.name)} restored the backup and reloaded everything.`);
+      say(`Done. ${esc(FW.name)} restored the backup and ${esc(picked.sections.map((s) => s.ex.what).join(" and "))}, and reloaded everything.${kept}`);
+    } else if (code === 0) say(`Done. ${esc(FW.name)} restored the backup and reloaded everything.${kept}`);
     else if (code === PB.PLAYING) say(`<b>STOP FIRST.</b> ${esc(FW.name)} is playing. Press <kbd>PLAY</kbd> on the FM-1 to stop it, then press Restore again. Nothing changed.`, "err");
-    else if (code === PB.DECLINED) say("Not restored. Someone pressed <kbd>HOME</kbd> on the FM-1, or nobody answered within a minute. Nothing changed.", "err");
-    else say(`Not restored. There was a problem with ${esc(PB.ERRORS[code] || "code " + code)}.` + (code === 12 ? "" : " Nothing changed. Try again."), "err");
+    else if (code === PB.DECLINED) say(`Not restored. Someone pressed <kbd>HOME</kbd> on the FM-1, or nobody answered within a minute. Nothing changed.${kept}`, "err");
+    else if (code === PB.PARTLY) say(`<b>Half restored.</b> The transfer broke off while ${esc(FW.name)} was writing: part of the backup is on the FM-1, and the rest is as it was. Press Restore again with the same file to finish. Until then ${esc(FW.name)} says HALF RESTORED when it starts.${kept}`, "err");
+    else say(`Not restored. There was a problem with ${esc(PB.ERRORS[code] || "code " + code)}.` + (code === 12 ? "" : " Nothing changed. Try again.") + kept, "err");
   } catch (e) {
     progress(null);
-    say(esc(e.message), "err");
+    say(esc(e.message) + kept, "err");
   } finally {
     if (dev) dev.link.close();
     setBusy(false);

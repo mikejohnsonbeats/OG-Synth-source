@@ -7,7 +7,7 @@
 #include "plat.h"
 
 #define APP_NAME "OG SYNTH"
-#define OGS_VERSION "2.2.0"   /* GLO > SYSTEM > INFO */
+#define OGS_VERSION "3.0.0"   /* GLO > SYSTEM > INFO */
 /* (2.1.2, miejsce −160 B) czułość klawiszy (fm1-base lib/touch.c, touch_config) liczy krzywą tą samą wspólną kopią fm_exp2f z ogs_fx.c
  * (-O2, app.c ogs_m_*) zamiast drugiej, wklejonej — ta sama funkcja, ta sama arytmetyka */
 float ogs_m_exp2f(float x);
@@ -17,6 +17,21 @@ float ogs_m_exp2f(float x);
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define APP_CANVAS_PX (240u * 182u)      /* strony i okna: 182 wiersze (bez podpowiedzi w dolnym pasku poza HOME) */
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
+#ifndef OGS_PERF                         /* (2.3, E0) build pomiarowy: liczniki układu, zadania drugiego rdzenia, kalibracja, próba
+                                          * dodatkowego RAM-u (SysEx 0x48, tools/perf_test.py; app/ogs_e0.c, fm1-base device/perf.c);
+                                          * w wydaniu 0 (kod jak bez niego), 1 na gałęzi e0-pomiar */
+#define OGS_PERF 0
+#endif
+#if OGS_PERF
+#define APP_PERF                         /* (platforma: device/perf.c, plat_perf_*) */
+#endif
+#define APP_CRAM 7                       /* (3.0.0, E1, R5b) 7 z 8 dróg pamięci podręcznej danych jako RAM przy każdym starcie (28 KiB,
+                                          * plat_cram; zmierzone na FM1 2026-12-11: przy 4 / 6 / 7 drogach moc i czekanie na dane bez
+                                          * zmian wobec 0 dróg, ciężkie granie bez złego słowa, zapis flasha z tej pamięci 8 / 8 dobrze —
+                                          * tools/pomiary/2026-12-11-r5b-fm1): oscyloskop, UNDO, tło HOME i bufor SysEx wychodzą z puli
+                                          * (26 560 B), bufor audio BUFFER 512 / 1024 nie zabiera efektom (cr_init, ogs_fx.c ARENA_F);
+                                          * w buildzie pomiarowym platforma go nie daje */
+
 
 /* the store: the app's objects, the panel calibration (the platform's) and Bluetooth's address and pairing among
  * them, and their flash offsets */
@@ -34,8 +49,26 @@ enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_GLOBAL, OBJ_USER0, OBJ_USER1, OBJ_F
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0xDA000u, 0xD4000u, 0xD6000u, 0xD8000u, 0xD0000u, 0xD2000u, 0xCE000u, 0xCC000u, 0xCA000u, \
                        0xC8000u, 0xC6000u, 0xC4000u, 0xC2000u, 0xC0000u, 0x9E000u, 0x9C000u, 0xF8000u, 0xFA000u, \
                        0x97000u, 0x99000u, 0xDE000u}   /* (2.0) OBJ_MSTR: para sektorów OBJ_BLE (Bluetooth w tym buildzie nie ma: fm1.toml
-                                    * bez ble; obiekt BLE nigdzie nie czytany) — jedyne wolne 8 KiB obszaru danych; (1.5.0) OBJ_MAC: ALGO KNOB miejsca 2-8, 0x99000-0x9AFFF; (banki DX7: 0xA0000-0xBFFFF); (v1.4.0) OBJ_MTX: bliźniaki MULTI, 0x97000-0x98FFF (wolne miejsce
+                                    * bez ble; obiekt BLE nigdzie nie czytany; (2.3, opcja 1) sektor 0xDE000 = wyspa 6, MSTR w 0xDF000) — jedyne wolne 8 KiB obszaru danych; (1.5.0) OBJ_MAC: ALGO KNOB miejsca 2-8, 0x99000-0x9AFFF; (banki DX7: 0xA0000-0xBFFFF); (v1.4.0) OBJ_MTX: bliźniaki MULTI, 0x97000-0x98FFF (wolne miejsce
                                     * banków CZ 9-16) */
+/* (2.3, miejsce M3: docs/funkcje/pamiec.md) sektor domowy + wspólne zapasowe (łatka fm1-base device/storage.c). Obiekt z domem
+ * (0 = kopia A pary, 1 = kopia B) trzyma na stałe JEDEN sektor swojej pary; 2 = zwykła para A/B jak dotąd. Z domem: presety USER
+ * (8 obiektów), nadpisane fabryczne, spis banków DX7, (opcja 1: Mike 2026-12-10) efekty USER 65-128 (FXH, FXH2), kalibracja panelu
+ * i MASTER scen — zapisywane rzadko; ich drugie połówki to 7 wysp zasobów po 8 KiB (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000,
+ * 0x9D000, 0xDD000; razem 56 KiB danych i kodu tylko do odczytu, wgrywa je loader z paczki firmware: fm1.toml resources). Efekty (FXP,
+ * FXP2, FXX) i GLO zapisują się często: dom = A, a ich połówki B to wspólne sektory zapasowe (APP_STORE_SPARE), z których na
+ * chwilę korzystają pozostałe; po zapisie obiekt wraca do domu (plat_store_tidy: w ciszy, przy starcie, przed aktualizacją), więc
+ * starszy firmware — zna tylko pary — zawsze znajduje ostatni zapis. Te same tablice ma test tools/st_host/st_cfg.h
+ * (tools/v230_store_test.mjs sprawdza zgodność) i loader (felucca-bsp loader/ldr_core.c LDR_ISL: adresy wysp). */
+#define APP_STORE_HOME {2, 0, 2, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 2, 2, 2, 2, 1}
+#define APP_STORE_SPARE {0xC9000u, 0xCB000u, 0xCD000u, 0xDB000u}
+/* (2.3, miejsce M3) zasoby tylko do odczytu na wyspach (ogs_app_05.c res_*; fm1.toml resources): platforma pyta przed app_init,
+ * czy są i czy są tej wersji; gdy nie — nie startuje aplikacji (ekran „THE INSTALL IS NOT COMPLETE”, USB działa: ponowna
+ * instalacja z WGRAJ je wgrywa) */
+#define APP_RES_OK
+uint32_t app_res_ok(void);               /* 0: wysp nie ma albo nie są tej wersji; 1: są; (2.3, miejsce M4) ponad 1: są i jest na nich
+                                          * kod — adres we flashu, gdzie kończy się ostatnia wyspa z kodem (platforma dopiero
+                                          * wtedy wpuszcza tam licznik programu; docs/funkcje/pamiec.md) */
 
 /* the contract: the platform calls these */
 void app_init(void);                     /* boot: the engine, then the saved settings (or defaults) */
