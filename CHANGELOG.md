@@ -1,5 +1,13 @@
 # Changelog
 
+## v3.1.0 — 2026-12-12
+Źródła MPL OG Synth 3.1.0 „USB Audio”: GLO > AUDIO > USB AUDIO (FM-1 także jako wejście audio USB: nagrywanie do komputera,
+telefonu lub tabletu przez ten sam kabel; domyślnie OFF = samo MIDI, jak dotąd), wspólna kolejka rdzeni w MULTI, bezpieczniejsza
+instalacja (przerwana instalacja czeka na UPDATING, ekran THE INSTALL IS NOT COMPLETE podaje adres) — zmiany głównie w części
+własnej, której tu nie ma; tu app.h (numer wersji, adres instalacji, wyspa danych MULTI / ALGO KNOB), fm1.toml (USB audio),
+app/docs/MANUAL.md i łatki fm1-base / felucca-bsp (wejście audio USB obok MIDI prosto z bufora wyjścia, restart strumienia bez
+przerwy w nagraniu, instalacja). Pliki = tag v3.1.0 OG-Synth; app.c bez zmian od 3.0.0.
+
 ## v3.0.0 — 2026-12-11
 Źródła MPL OG Synth 3.0.0 „Twenty”: dwa nowe silniki (88BASS, VECTOR — 20 silników), PERFORM 2 (25 przejść na cały miks, edycja),
 ulubione, wibrato na nucie, BUFFER 256-2048, EQ, DELAY i REVERB z nowymi trybami, DRIVE HQ i SATURATION HQ (30 efektów), czystsze

@@ -7,7 +7,9 @@
 #include "plat.h"
 
 #define APP_NAME "OG SYNTH"
-#define OGS_VERSION "3.0.0"   /* GLO > SYSTEM > INFO */
+#define APP_INSTALL_AT "OGSYNTH.CC/INSTALL"   /* (3.1.0) ekran „THE INSTALL IS NOT COMPLETE” (fm1-base safe_main): gdzie zainstalować
+                                              * jeszcze raz; warianty z własną stroną — swój adres albo bez */
+#define OGS_VERSION "3.1.0"   /* GLO > SYSTEM > INFO */
 /* (2.1.2, miejsce −160 B) czułość klawiszy (fm1-base lib/touch.c, touch_config) liczy krzywą tą samą wspólną kopią fm_exp2f z ogs_fx.c
  * (-O2, app.c ogs_m_*) zamiast drugiej, wklejonej — ta sama funkcja, ta sama arytmetyka */
 float ogs_m_exp2f(float x);
@@ -15,6 +17,7 @@ float ogs_m_exp2f(float x);
 #define APP_SPLASH_RGB RGB(255, 154, 31)       /* #FF9A1F, pomarańczowy OG Deck */
 #define APP_SPLASH                       /* ekran startowy: logo OG Synth (app_splash, app.c) */
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
+#define FM1B_UAC_RING_POOL 1             /* (3.1.0) USB AUDIO (GLO > AUDIO): pierścień ratunkowy, stan i bufor pakietu w pool (RAM pełny) */
 #define APP_CANVAS_PX (240u * 182u)      /* strony i okna: 182 wiersze (bez podpowiedzi w dolnym pasku poza HOME) */
 #define APP_TOUCH                        /* velocity and pressure from the keys (lib/touch.h) */
 #ifndef OGS_PERF                         /* (2.3, E0) build pomiarowy: liczniki układu, zadania drugiego rdzenia, kalibracja, próba
@@ -24,6 +27,10 @@ float ogs_m_exp2f(float x);
 #endif
 #if OGS_PERF
 #define APP_PERF                         /* (platforma: device/perf.c, plat_perf_*) */
+#endif
+#ifdef PLAT_HOST
+#define APP_HOST_CPU2                    /* (E7-2) drugi rdzeń symulatora w aplikacji: zadanie od razu (jak dotąd) albo w testach najpóźniej
+                                          * (przy czekaniu), żeby błąd kolejności rdzeni wyszedł w symulatorze, nie dopiero na FM1 */
 #endif
 #define APP_CRAM 7                       /* (3.0.0, E1, R5b) 7 z 8 dróg pamięci podręcznej danych jako RAM przy każdym starcie (28 KiB,
                                           * plat_cram; zmierzone na FM1 2026-12-11: przy 4 / 6 / 7 drogach moc i czekanie na dane bez
@@ -54,13 +61,15 @@ enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_GLOBAL, OBJ_USER0, OBJ_USER1, OBJ_F
 /* (2.3, miejsce M3: docs/funkcje/pamiec.md) sektor domowy + wspólne zapasowe (łatka fm1-base device/storage.c). Obiekt z domem
  * (0 = kopia A pary, 1 = kopia B) trzyma na stałe JEDEN sektor swojej pary; 2 = zwykła para A/B jak dotąd. Z domem: presety USER
  * (8 obiektów), nadpisane fabryczne, spis banków DX7, (opcja 1: Mike 2026-12-10) efekty USER 65-128 (FXH, FXH2), kalibracja panelu
- * i MASTER scen — zapisywane rzadko; ich drugie połówki to 7 wysp zasobów po 8 KiB (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000,
- * 0x9D000, 0xDD000; razem 56 KiB danych i kodu tylko do odczytu, wgrywa je loader z paczki firmware: fm1.toml resources). Efekty (FXP,
+ * i MASTER scen, (3.1.0, USB AUDIO: Mike 2026-12-12 „Tak, nowa wyspa”) bliźniaki MULTI (MTX, dom A 0x97000) i ALGO KNOB (MAC, dom B
+ * 0x9A000) — zapisywane rzadko; ich drugie połówki to 8 wysp zasobów po 8 KiB (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000,
+ * 0x9D000, 0xDD000, 0x98000; razem 64 KiB danych i kodu tylko do odczytu, wgrywa je loader z paczki firmware: fm1.toml resources).
+ * Pary MTX i MAC zaczynają się od nieparzystych sektorów: loader liczy dom z miejsca sektora w wyspie, nie s ^ 0x1000. Efekty (FXP,
  * FXP2, FXX) i GLO zapisują się często: dom = A, a ich połówki B to wspólne sektory zapasowe (APP_STORE_SPARE), z których na
  * chwilę korzystają pozostałe; po zapisie obiekt wraca do domu (plat_store_tidy: w ciszy, przy starcie, przed aktualizacją), więc
  * starszy firmware — zna tylko pary — zawsze znajduje ostatni zapis. Te same tablice ma test tools/st_host/st_cfg.h
  * (tools/v230_store_test.mjs sprawdza zgodność) i loader (felucca-bsp loader/ldr_core.c LDR_ISL: adresy wysp). */
-#define APP_STORE_HOME {2, 0, 2, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 2, 2, 2, 2, 1}
+#define APP_STORE_HOME {2, 0, 2, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 2, 2, 0, 1, 1}
 #define APP_STORE_SPARE {0xC9000u, 0xCB000u, 0xCD000u, 0xDB000u}
 /* (2.3, miejsce M3) zasoby tylko do odczytu na wyspach (ogs_app_05.c res_*; fm1.toml resources): platforma pyta przed app_init,
  * czy są i czy są tej wersji; gdy nie — nie startuje aplikacji (ekran „THE INSTALL IS NOT COMPLETE”, USB działa: ponowna

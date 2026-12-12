@@ -20,12 +20,16 @@ resources = ["pz"]             # (2.3, miejsce M3) zasoby tylko do odczytu na wy
                                # RES_* w ogs_app_05.c): "pz" = presety fabryczne i zestawy (strumienie ogs_pz.h); dalsze: pliki
 ble = false                    # Bluetooth MIDI (--no-ble builds without it)
 ble_central = false            # and the FM-1 connects to Bluetooth MIDI devices too
-usb_audio_in = false           # OG Synth: bez USB audio — FM1 nie pojawia się w urządzeniach audio Windows, samo MIDI
+usb_audio_in = true            # (3.1.0) USB AUDIO w GLO > AUDIO; domyślnie OFF = samo MIDI, jak dotąd (FM1 nie ma w urządzeniach audio)
 usb_audio_out = false
+usb_audio_switch = true        # przełącznik (plat_usb_audio): OFF = deskryptory jak w buildzie bez USB audio, bajt w bajt
+usb_audio_i2s = true           # dźwięk prosto z bufora I2S (to, co gra wyjście, po MASTER): działa przy każdym BUFFER
 cpu2 = true                    # drugi rdzeń: głosy nieparzyste DX7 (ogs_dx7.c dx_render_part)
 backup = true                  # kopia zapasowa przez USB (app.h APP_BACKUP_*; OG Synth Manager > BACKUP)
 cpu2_fallback = true           # gdy drugi rdzeń zawiedzie: dalej na jednym (bez restartu), do wyłączenia zasilania
 ram_text_lz = true             # (2.1.0, miejsce) kod w RAM (.ram_text) spakowany w obrazie, rozpakowany przy starcie (fm1-base device/rt_lz.h)
+pool_spare = 2048              # (3.1.0, USB AUDIO +1 320 B puli) wymagany wolny koniec puli (bazowo 4096): nic go nie używa — strefa
+                               # ochronna i stos leżą nad _guard0, pilnowane przez strażnika (docs/funkcje/pamiec.md)
 # the site (tools/make_site.py, tools/publish_site.sh)
 tagline = "OG Synth by Mike Johnson Beats — sound design instrument for the FM-1"
 repo = "https://github.com/mikejohnsonbeats/OG-Synth"

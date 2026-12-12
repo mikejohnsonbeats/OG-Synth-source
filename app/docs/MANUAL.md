@@ -4,7 +4,7 @@ OG Synth by Mike Johnson Beats is a custom firmware for the M-VAVE FM-1, built f
 effects chain, a sequencer with arpeggiator and MULTI mode (4 tracks at once, with a MASTER chain over the whole mix). Every
 engine has full parameter pages, its own INIT sound, factory presets (all but SAMPLE), 256 USER slots and on-screen graphs.
 
-> This is the short version, for OG Synth 3.0. The full manual: https://ogsynth.cc/manual
+> This is the short version, for OG Synth 3.1. The full manual: https://ogsynth.cc/manual
 
 ---
 
@@ -31,7 +31,10 @@ engine has full parameter pages, its own INIT sound, factory presets (all but SA
   when the FM-1 switches to update mode. Keep it open until it shows the end. Updating from an older OG Synth keeps your
   sounds and settings. From 3.0 the install also writes OG Synth's data areas (factory presets, fonts, part of the program) next
   to the firmware: if it's cut off half-way, the FM-1 shows **OG SYNTH INSTALL / THE INSTALL IS NOT COMPLETE** instead of starting.
-  USB still works then: run the install again from the same page and it starts as usual.
+  USB still works then: run the install again from the same page and it starts as usual. From 3.1.0, if the page is closed or the
+  cable comes out while those areas are written, the FM-1 stays on **UPDATING** instead and waits: open the install page again and
+  press Install, and it finishes the install (switched off and on, it comes back to UPDATING). If THE INSTALL IS NOT COMPLETE ever
+  shows, from 3.1.0 the screen also says where to install again: **OGSYNTH.CC/INSTALL**.
 - **Restoring a backup** (3.0) writes in two passes. If it's interrupted, OG Synth says **HALF RESTORED / RESTORE AGAIN** at every
   start until you restore the same file again.
 - **What sounds different after updating from 2.2.0** (3.0): SVF now has its filter where the CUTOFF knob says (it sat about an
@@ -597,8 +600,18 @@ points in MULTI (the MULTI note budget too); switching to a smaller BUFFER check
 doesn't fit stands in red, the preset stays as it is). BUFFER 512 and 1024 take nothing from the effects' memory (they use the extra RAM,
 below); 2048 still takes some, so a few presets with long DELAYs run their effects in 16 bits there. It doesn't help a scene that is simply too heavy. PERFORM ON / OFF
 moved to the PERFORM page in 3.0 (chapter 6).
+**USB AUDIO** (3.1.0, page 2; OFF by default): ON makes the FM-1 a USB audio input as well, so a computer (Windows, macOS, Linux),
+an iPhone or an iPad can record what the FM-1 plays: 44.1 kHz, 16-bit stereo, the same sound as the output (after MASTER), no driver
+needed (on a computer it shows up as an input named after OG Synth). OFF = only MIDI over USB, as before (the FM-1 isn't on the
+computer's list of audio devices). As with BUFFER, the knob picks and **SEL applies** it (the line under it says USB RECONNECTS;
+**HOME** leaves without a change); the FM-1 then drops off USB for about 2 seconds, MIDI too, and comes back with or without the audio
+input, no restart. The setting stays after power-off. It works with every BUFFER size; it takes a little processor (about 1 point in
+MULTI), so in the heaviest scenes switch it off when you don't record.
+Two USB devices can't connect to each other: a sampler or groovebox that is itself a USB device takes the FM-1's sound from the
+headphone / line output instead.
 **2ND CORE** (ON by default) lets the FM-1's second core take part of the work (voices of the heavier engines, MULTI's shared REVERB
-and DELAY). It starts at power-on, so switched on in GLO it starts at the next one; from 2.2.0 also after a quick power-off / on
+and DELAY; from 3.1.0, in MULTI both cores take the voices, sends and track effects from one shared queue, so neither waits for the
+other; the sound is the same). It starts at power-on, so switched on in GLO it starts at the next one; from 2.2.0 also after a quick power-off / on
 when it was running before.
 GLO > SYSTEM > INFO shows ON, OFF or why it isn't running (AFTER RESTART: switched on, starts at the next power-on).
 
@@ -656,7 +669,9 @@ CHANNEL, OTHER TRACKS, KNOB PICKUP (JUMP / CATCH), **DRUM SELECT**, **UNASSIGNED
   mode changes.
 - **The FM-1 stayed in update mode** ("Felucca Update"): running *Install* again finishes the write.
 - **OG SYNTH INSTALL / THE INSTALL IS NOT COMPLETE** at power-on (3.0): the install was cut off, or OG Synth's data areas are
-  missing or from another version. Run *Install* again from the same page; your sounds stay. **HALF RESTORED / RESTORE AGAIN**:
+  missing or from another version. Run *Install* again from the same page (from 3.1.0 the screen names it: OGSYNTH.CC/INSTALL);
+  your sounds stay. **UPDATING** that doesn't move on (3.1.0): an install was cut off while the data areas were written; open the
+  install page and press Install, it finishes. **HALF RESTORED / RESTORE AGAIN**:
   a backup restore was interrupted, restore the same file again (chapter 1). **FONTS MISSING / INSTALL AGAIN** in the PERFORM 2
   editor: the same cause, the same cure; the transitions still play.
 - **A red NOT SAVED at the bottom of the screen** (3.0): a change couldn't be saved for 15 seconds, because something keeps

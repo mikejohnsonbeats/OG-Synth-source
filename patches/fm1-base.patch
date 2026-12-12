@@ -1,8 +1,21 @@
+diff --git a/README.md b/README.md
+index 1e1dd34..6a540ba 100644
+--- a/README.md
++++ b/README.md
+@@ -33,6 +33,8 @@ parts it has.
+ | WiFi: a station on the networks around, with lwIP's sockets | `wifi = true` (not with `ble`, yet), and `net = [...]` for the app's network code | `plat_wifi_on`, `plat_wifi_state`, `plat_wifi_scan`, `plat_wifi_found`, `plat_wifi_join`, `plat_wifi_saved`, `plat_wifi_forget`, `plat_net_task` |
+ | A page for Bluetooth MIDI devices: the scan while it's up, the list, SAVE to connect or let go, and what happened in words | `#define APP_BTDEV` in app.h, with `ble_central` | `btdev_page`, `btdev_event`, `btdev_word`, `btdev_found`, `btdev_choose`, `btdev_save`, `btdev_title` (lib/btdev.h) |
+ | USB audio at full level, MASTER for the speaker and headphones only | with the USB audio input | `plat_usb_audio_full` (the app's setting) |
++| (OGS) USB audio on and off from the app; off, a MIDI-only USB device as without USB audio | `usb_audio_switch = true`, with the input (not with the output) | `plat_usb_audio` (off at the start; app_init may turn it on before USB starts) |
++| (OGS) USB audio read from the I2S buffer: what the speaker plays, at any audio buffer | `usb_audio_i2s = true`, with the input (44.1 kHz, not with the output) | nothing |
+ | Screen mirroring: the screen and panel live on a computer (web/mirror, a PNG with `tools/fm1_mirror.py`), the panel played from it | `mirror = true` | nothing; `APP_REDRAW` (what a slow link dropped, drawn again), `APP_MIRROR_TEST` (a test session from the remote) |
+ | Backup and restore of the app's saved objects over USB, all or nothing (web/backup, `tools/fm1_backup.py`) | `backup = true` | app.h: `APP_BACKUP_OBJS`, `APP_BACKUP_MAGIC`, `APP_BACKUP_VERSION`, `APP_BACKUP_WHAT`; `app_backup_playing`, `_flush`, `_hold`, `_restored` |
+ | The app's own commands over USB, in the update's framing, data pulled from the host | `#define APP_USB_CMD` in app.h | `app_usb_cmd`; `plat_host_read`, `plat_host_patience` |
 diff --git a/device/app.ld b/device/app.ld
-index 26a98b4..5a1399c 100644
+index 26a98b4..2d92bea 100644
 --- a/device/app.ld
 +++ b/device/app.ld
-@@ -3,43 +3,80 @@
+@@ -3,43 +3,84 @@
   * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
  /* Felucca memory map.
   * Code + constants execute in place from XIP (app.bin offset 0 = 0x02000120).
@@ -22,15 +35,17 @@ index 26a98b4..5a1399c 100644
 -    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x8000
 -    RAM    (rwx) : ORIGIN = 0x01C08000, LENGTH = 96K
 -    POOL   (rw)  : ORIGIN = 0x01C20000, LENGTH = 0x54000
-+    XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x96FBC   /* (OGS 2.1.0) the app slot 0x8DFBC + RAMTEXT (36 KiB): .ram_text,
++    XIP    (rx)  : ORIGIN = 0x02000120, LENGTH = 0x93EE0   /* (OGS 2.1.0) the app slot 0x8DFBC + RAMTEXT (36 KiB): .ram_text,
 +                                                         * last, is packed after the link (tools/build.py rt_lz); the slot is
-+                                                         * checked on the image */
++                                                         * checked on the image. (OGS 3.0.1) up to ISLE7 (0x02094000), not
++                                                         * 0x96FBC: the link, its streams not yet packed (.ram_text, .pdtab),
++                                                         * would overlap island 7; the slot is still checked on the image */
 +    RAMTEXT (rwx): ORIGIN = 0x01C00000, LENGTH = 0x9000   /* (OGS 2.2.0) was 0x8000 */
 +    RAM    (rwx) : ORIGIN = 0x01C09000, LENGTH = 96K      /* (OGS 2.2.0) was 0x01C08000 */
 +    POOL   (rw)  : ORIGIN = 0x01C21000, LENGTH = 0x53000  /* (OGS 2.2.0) was 0x01C20000, 0x54000: up to _guard0 as before */
      NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
 +    /* (OGS 2.3, miejsce M4) the islands of an app's store (fm1.toml resources; flash 0xC1000, 0xC5000, 0xCF000, 0xD3000,
-+     * 0xD7000, (opcja 1) 0x9D000, 0xDD000, 8 KiB each: the update loader's LDR_ISL, tools/fm1pkg_make.py ISL_AT) as the CPU reads them, through the
++     * 0xD7000, (opcja 1) 0x9D000, 0xDD000, (OGS 3.0.1) 0x98000, 8 KiB each: the update loader's LDR_ISL, tools/fm1pkg_make.py ISL_AT) as the CPU reads them, through the
 +     * unencrypted XIP window (bsp chip/fm1_xip.h: 0x02000000 + offset - 0x4000). Code and constants an app's build sends
 +     * there by section name (.isleK.*: an ir_pass); tools/build.py cuts them out of the link into the islands' pack */
 +    ISLE0  (rx)  : ORIGIN = 0x020BD000, LENGTH = 0x2000
@@ -40,6 +55,7 @@ index 26a98b4..5a1399c 100644
 +    ISLE4  (rx)  : ORIGIN = 0x020D3000, LENGTH = 0x2000
 +    ISLE5  (rx)  : ORIGIN = 0x02099000, LENGTH = 0x2000
 +    ISLE6  (rx)  : ORIGIN = 0x020D9000, LENGTH = 0x2000
++    ISLE7  (rx)  : ORIGIN = 0x02094000, LENGTH = 0x2000
  }
  SECTIONS
  {
@@ -52,6 +68,7 @@ index 26a98b4..5a1399c 100644
 +    .isle4 : { _isle4_start = .; *(.isle4.*) _isle4_end = .; } > ISLE4
 +    .isle5 : { _isle5_start = .; *(.isle5.*) _isle5_end = .; } > ISLE5
 +    .isle6 : { _isle6_start = .; *(.isle6.*) _isle6_end = .; } > ISLE6
++    .isle7 : { _isle7_start = .; *(.isle7.*) _isle7_end = .; } > ISLE7
      /* JieLi's BT code and constants run from XIP, as in their SDK (sdk_ld_sfc.c); .volatile_ram_code
       * and the radio trim (*.rf_trim, CONFIG_RF_TRIM_CODE_AT_RAM in their demos) run from RAM: the trim
       * draws ~500 ms of high current, and fetching from the flash meanwhile corrupts what is read
@@ -658,7 +675,7 @@ index b82c594..24c92f6 100644
      lcd_window(x, y, x + w - 1u, y + h - 1u);
      lcd_data(px, w * h * 2u);
 diff --git a/device/main_fm1.c b/device/main_fm1.c
-index dd7cde2..dd26009 100644
+index dd7cde2..645a7d0 100644
 --- a/device/main_fm1.c
 +++ b/device/main_fm1.c
 @@ -6,13 +6,26 @@
@@ -700,7 +717,7 @@ index dd7cde2..dd26009 100644
  int8_t clock_fix;                                   /* fm1_clock_stock() at the start: 0 stock already, 1 set, -1 failed */
  static uint8_t power_boot[4];                       /* ANA_CON0, CON5, CON7, WLDO12_AUTO as the start found them */
  static int8_t power_fix;                            /* fm1_power_stock(): 1 the DC-DC turned on, 0 it was on */
-@@ -33,7 +50,8 @@ static uint32_t wdt_stage __attribute__((section(".noinit")));   /* the main loo
+@@ -33,23 +50,32 @@ static uint32_t wdt_stage __attribute__((section(".noinit")));   /* the main loo
  
  static void render_block(int32_t *o)                /* ALNK0: one half, measured */
  {
@@ -708,9 +725,27 @@ index dd7cde2..dd26009 100644
 +    const uint32_t half = i2s_half;
 +    uint32_t t0 = fm1_ticks(), us, budget = half * 1000000u / FS;
      fm1b_dbg.in_audio = 1;
++#if FELUCCA_UAC_I2S
++    const uint32_t hx = o != abuf_p;                /* (OGS) the half this renders (0 / 1): the USB audio reads the buffer */
++#endif
  #if FELUCCA_UAC
      if (!radio_quiet)                                 /* (USB audio's code is in the flash too: none while the radio
-@@ -49,7 +67,7 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
+                                                      * calibrates, when a fetch can come back corrupted; a CTL-1 crashed
+                                                      * so, returning to a garbled address, 0.6 s into each start) */
++#if FELUCCA_UAC_I2S
++        uac_i2s_start(abuf_p, half, hx);            /* (OGS) this half's frames no packet has sent yet: to the rescue ring */
++#else
+         uac_render_start();
++#endif
+ #endif
+     {
+         uint32_t k, gain = APP_GAIN(master_pos);
+ #if FELUCCA_UAC
+-        const int full = uac_full != 0;             /* USB audio full: the render at full level for the USB audio
+-                                                     * input, MASTER for the speaker after it (plat_usb_audio_full) */
++        const int full = !FELUCCA_UAC_I2S && uac_full != 0;   /* USB audio full: the render at full level for the USB
++                                                     * audio input, MASTER for the speaker after it (plat_usb_audio_full;
++                                                     * (OGS) not from the I2S buffer: that is the speaker's, at MASTER) */
  #else
          const int full = 0;
  #endif
@@ -719,7 +754,26 @@ index dd7cde2..dd26009 100644
              if (radio_quiet) {                        /* the radio calibrating: no flash reads (radio.c) */
  #ifdef APP_QUIET
                  app_quiet(o + 2u * k, REND_FRAMES);
-@@ -101,11 +119,21 @@ void fm1_alnk0_irq(void)                            /* via isr_alnk0 (hal/fm1_is
+@@ -67,7 +93,7 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
+             uac_play(o + 2u * k, REND_FRAMES, full ? 4096u : master_pos * master_pos >> 12);   /* the computer's audio,
+                                                                                          * at MASTER */
+ #endif
+-#if FELUCCA_UAC
++#if FELUCCA_UAC && !FELUCCA_UAC_I2S
+             uac_tap(o + 2u * k, REND_FRAMES);       /* the USB audio input: the same master output */
+ #endif
+             if (full) {                             /* the speaker and headphones: MASTER after the tap */
+@@ -76,6 +102,9 @@ static void render_block(int32_t *o)                /* ALNK0: one half, measured
+                 for (i = 0; i < 2u * REND_FRAMES; i++)
+                     o[2u * k + i] = (int32_t)((float)o[2u * k + i] * g);
+             }
++#if FELUCCA_UAC_I2S
++            uac_i2s_block(o + 2u * k, REND_FRAMES, hx);   /* (OGS) the block as the DMA will play it: the packets may read it */
++#endif
+         }
+     }
+     us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
+@@ -101,11 +130,21 @@ void fm1_alnk0_irq(void)                            /* via isr_alnk0 (hal/fm1_is
      fm1_audio_ack_aux(p);
      if (p & FM1_AUDIO_HALF) {
          uint32_t half = fm1_audio_free_half();
@@ -745,7 +799,7 @@ index dd7cde2..dd26009 100644
          }
      }
  }
-@@ -121,9 +149,28 @@ static void audio_init(void)
+@@ -121,9 +160,28 @@ static void audio_init(void)
  
  static void audio_silence(void)                     /* IRQs off (flash erase): the DMA would loop stale audio */
  {
@@ -776,7 +830,7 @@ index dd7cde2..dd26009 100644
  }
  
  /* ------------------------------------------------------------ timer --- */
-@@ -169,7 +216,7 @@ void fm1_timer5_irq(void)
+@@ -169,7 +227,7 @@ void fm1_timer5_irq(void)
  #endif
      }
  #ifdef APP_TICK
@@ -785,7 +839,7 @@ index dd7cde2..dd26009 100644
          in_tick = 1;
          app_tick();
          in_tick = 0;
-@@ -235,153 +282,106 @@ static void log_line_send(const char *t)
+@@ -235,153 +293,106 @@ static void log_line_send(const char *t)
      f[n++] = 0xF7;
      ota_wire_send(f, n);
  }
@@ -1013,7 +1067,7 @@ index dd7cde2..dd26009 100644
          log_line_send(b);
      }
      for (k = (int)plat_ble_log_total() - 1; k >= 0; k--) {
-@@ -391,23 +391,10 @@ static int log_frame(const uint8_t *p, uint32_t n)
+@@ -391,23 +402,10 @@ static int log_frame(const uint8_t *p, uint32_t n)
      }
      {
          extern uint32_t lock_max, lock_from;
@@ -1041,7 +1095,7 @@ index dd7cde2..dd26009 100644
          log_line_send(b);
          t5_gap_max = t5_late = t5_run_max = lock_max = 0;
      }
-@@ -705,28 +692,30 @@ static void fm1_fault(const fm1_crash_t *c)
+@@ -705,28 +703,30 @@ static void fm1_fault(const fm1_crash_t *c)
  #endif
      fm1_audio_stop();
      lcd_fill(0, 0, 240, 240, RGB(160, 0, 0));
@@ -1085,7 +1139,7 @@ index dd7cde2..dd26009 100644
      fm1_delay_ms(20);
      usb_detach();
      fm1_delay_ms(30);
-@@ -743,28 +732,52 @@ static void safe_main(void)
+@@ -743,28 +743,61 @@ static void safe_main(void)
  {
      char b[24];
      uint32_t t0, play, rec;
@@ -1113,8 +1167,17 @@ index dd7cde2..dd26009 100644
 +        sys_line(172, "PLAY: TRY AGAIN", C_HI);
 +    }
 +    sys_line(102, "NO SOUND. USB IS ON:", C_WHITE);
-+    sys_line(122, "REINSTALL FROM THE", C_WHITE);
-+    sys_line(142, "WEB INSTALLER.", C_WHITE);
++#if defined APP_RES_OK && defined APP_INSTALL_AT
++    if (safe_files) {                               /* (OGS 3.1.0) the page that installs all of it (the app's own; a hub
++                                                     * is a web installer too, and the screen said only "the web installer") */
++        sys_line(122, "INSTALL AGAIN AT", C_WHITE);
++        sys_line(142, APP_INSTALL_AT, C_WHITE);
++    } else
++#endif
++    {
++        sys_line(122, "REINSTALL FROM THE", C_WHITE);
++        sys_line(142, "WEB INSTALLER.", C_WHITE);
++    }
 +    sys_line(190, "REC: UPDATE MODE", C_HI);
      if (fm1_crash.magic == FM1_CRASH_MAGIC) {
          b[0] = 'P';
@@ -1154,7 +1217,7 @@ index dd7cde2..dd26009 100644
      play = 1u << panel.btn[B_PLAY];
      rec = 1u << panel.btn[B_REC];
      t0 = fm1_ms;
-@@ -776,7 +789,7 @@ static void safe_main(void)
+@@ -776,7 +809,7 @@ static void safe_main(void)
          if ((fm1_in.buttons & play) && fm1_ms - t0 > 500u) {
              bootguard.failed = 0;                   /* try the app again, from scratch */
              bootguard.pending = 0;
@@ -1163,7 +1226,7 @@ index dd7cde2..dd26009 100644
              usb_detach();
              fm1_delay_ms(30);
              fm1_reboot();
-@@ -790,6 +803,13 @@ static void safe_main(void)
+@@ -790,6 +823,13 @@ static void safe_main(void)
          ota_service();
          if (usb.ota_req) {
              usb.ota_req = 0;
@@ -1177,7 +1240,7 @@ index dd7cde2..dd26009 100644
              if (flash_ok)
                  ota_session();                      /* an install commits and resets; else back here */
          }
-@@ -800,6 +820,31 @@ static void safe_main(void)
+@@ -800,6 +840,31 @@ static void safe_main(void)
      }
  }
  
@@ -1209,7 +1272,7 @@ index dd7cde2..dd26009 100644
  static void splash(void)                           /* the app's (APP_SPLASH), or its name and tagline on paper */
  {
  #ifdef APP_SPLASH
-@@ -844,7 +889,13 @@ static void fm1_main(void)
+@@ -844,7 +909,13 @@ static void fm1_main(void)
                                                       * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
          fm1_clock_read(clock_boot);
          clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
@@ -1224,7 +1287,7 @@ index dd7cde2..dd26009 100644
  #if FM1B_WIFI
          if (flash_ok)
              FL_FAR(fl_uid_ram)(flash_uid);
-@@ -857,6 +908,11 @@ static void fm1_main(void)
+@@ -857,6 +928,11 @@ static void fm1_main(void)
              ota_boot_cleanup();
              fl_plain_window_init();                 /* the data area read in place, unencrypted (plat_data) */
          }
@@ -1236,7 +1299,7 @@ index dd7cde2..dd26009 100644
      }
      lcd_init();
      palette_set(APP_PALETTE);
-@@ -867,8 +923,31 @@ static void fm1_main(void)
+@@ -867,8 +943,31 @@ static void fm1_main(void)
      }
      fm1b_dbg.in_audio = 0;                          /* (.noinit: a crash inside the render left it set, and safe mode,
                                                       * with no render to clear it, then never polled USB) */
@@ -1268,7 +1331,7 @@ index dd7cde2..dd26009 100644
      if (fm1_crash.magic == FM1_CRASH_MAGIC && fm1_crash.count != fm1b_dbg.crash_seen) {
          char b[16];                                 /* a crash since the last boot: say so, a moment */
          fm1b_dbg.crash_seen = fm1_crash.count;
-@@ -876,8 +955,8 @@ static void fm1_main(void)
+@@ -876,8 +975,8 @@ static void fm1_main(void)
          b[1] = 'C';
          b[2] = ' ';
          hexs(b + 3, fm1_crash.pc);
@@ -1279,7 +1342,7 @@ index dd7cde2..dd26009 100644
          fm1_wdt_feed();
          fm1_delay_ms(2500);
          fm1_wdt_feed();
-@@ -888,6 +967,12 @@ static void fm1_main(void)
+@@ -888,6 +987,12 @@ static void fm1_main(void)
      fm1_adc_init();
      panel_init();
      led_pos_init();
@@ -1292,7 +1355,7 @@ index dd7cde2..dd26009 100644
  #if FM1B_CPU2
      cpu2_boot();
      cpu2_booting = 1;                               /* (plat_cpu2_set: the second core starts in app_init or never) */
-@@ -926,6 +1011,10 @@ static void fm1_main(void)
+@@ -926,6 +1031,10 @@ static void fm1_main(void)
      for (;;) {
          fm1_wdt_feed();
          usb_retry(fm1_ms);
@@ -1303,7 +1366,7 @@ index dd7cde2..dd26009 100644
          if (fm1_ms > 30000u && bootguard.pending) {     /* a crash or hang in the first 30 s counts */
              bootguard.pending = 0;
              bootguard.failed = 0;
-@@ -934,11 +1023,18 @@ static void fm1_main(void)
+@@ -934,11 +1043,18 @@ static void fm1_main(void)
              int32_t a = fm1_an.con || fm1_an.pend ? (int32_t)fm1_an.master : fm1_adc_read(FM1_ADC_MASTER);
              if (a >= 0) {
                  knob += (a * 16 - knob) / 8;
@@ -1325,7 +1388,7 @@ index dd7cde2..dd26009 100644
              batt_t = fm1_ms;
              if (b > 0)
                  batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 16 : b;
-@@ -977,12 +1073,19 @@ static void fm1_main(void)
+@@ -977,12 +1093,19 @@ static void fm1_main(void)
          if (usb.ota_req) {
              usb.ota_req = 0;
              app_panic();                            /* silence: the update rewrites the flash */
@@ -1345,7 +1408,7 @@ index dd7cde2..dd26009 100644
  #if FM1B_CDC
          cdc_task();
  #endif
-@@ -998,11 +1101,25 @@ static void fm1_main(void)
+@@ -998,11 +1121,25 @@ static void fm1_main(void)
      }
  }
  
@@ -1373,7 +1436,7 @@ index dd7cde2..dd26009 100644
                                                       * cleared below: held (registers only) */
  #endif
  #ifdef APP_CSTART
-@@ -1034,13 +1151,56 @@ void fm1_cstart(void)
+@@ -1034,13 +1171,56 @@ void fm1_cstart(void)
      fm1_irq_init();
      for (d = _bss_start; d < _bss_end; d++)
          *d = 0;
@@ -1789,7 +1852,7 @@ index 0000000..95ca2eb
 +    return 0;
 +}
 diff --git a/device/plat_fm1.c b/device/plat_fm1.c
-index 9d462de..25011a8 100644
+index 9d462de..59d3b61 100644
 --- a/device/plat_fm1.c
 +++ b/device/plat_fm1.c
 @@ -41,11 +41,14 @@ int32_t plat_enc(int role)
@@ -1834,7 +1897,23 @@ index 9d462de..25011a8 100644
  }
  /* a pull from the host in the update's framing (ota.c ota_read), and how long it may take */
  int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { return n > 512u ? -1 : ota_read(addr, dst, n); }
-@@ -207,7 +213,8 @@ void plat_yield(void)
+@@ -200,6 +206,15 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms)
+ /* USB audio full: the render at full level for the USB audio input, MASTER after it (main_fm1.c render_block) */
+ static volatile uint8_t uac_full;
+ void plat_usb_audio_full(int on) { uac_full = (uint8_t)(on != 0); }
++/* (OGS) USB audio on or off: usb.c re-enumerates (usb_uac_switch) */
++void plat_usb_audio(int on)
++{
++#if FELUCCA_UAC_SWITCH
++    usb_uac_switch((uint32_t)(on != 0));
++#else
++    (void)on;
++#endif
++}
+ void plat_yield(void)
+ {
+     ble_poll();                                   /* Bluetooth: its notifications go out while the screen draws */
+@@ -207,7 +222,8 @@ void plat_yield(void)
      wifi_poll();                                  /* WiFi's tasks, once on */
  #endif
  #ifdef APP_YIELD
@@ -1844,7 +1923,7 @@ index 9d462de..25011a8 100644
  #endif
  }
  
-@@ -314,6 +321,108 @@ int plat_store_load(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? s
+@@ -314,6 +330,108 @@ int plat_store_load(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? s
  int plat_store_head(uint32_t obj, void *dst, uint32_t n) { return flash_ok ? st_load_head(obj, dst, n) : -1; }
  int plat_store_size(uint32_t obj) { return flash_ok ? st_size(obj) : -1; }
  int plat_store_save(uint32_t obj, const void *src, uint32_t len) { return flash_ok ? st_save(obj, src, len) : -9; }
@@ -2564,10 +2643,26 @@ index 7f5e015..b4d01a3 100644
 +static __attribute__((noinline)) void sys_line(uint32_t y, const char *s, uint16_t c) { sys_box(0, y, 240, SYS_S, s, c, 1); }
 +static __attribute__((noinline)) void sys_clear(void) { lcd_fill(0, 0, 240, 240, C_BLACK); }   /* (OGS 2.2.0) the screen black */
 diff --git a/device/unity.c b/device/unity.c
-index 512374b..31b8434 100644
+index 512374b..4adbc71 100644
 --- a/device/unity.c
 +++ b/device/unity.c
-@@ -27,19 +27,36 @@
+@@ -18,8 +18,14 @@
+  *                           FM-1 2026-10-16: no lost frame); FM1B_UAC_48K 0 (48 kHz too: needs the resampler's filter)
+  *   FM1B_UAC_DEEP 0         1: the USB audio input keeps a half more in hand, for renders that take most of
+  *                           their time (its 4 KB ring in the app's pool; 5.8 ms more latency)
+- *   FM1B_UAC_RING_POOL 0    1: the USB audio input's 2 KB ring in the pool, its RAM left to the app
++ *   FM1B_UAC_RING_POOL 0    1: the USB audio input's 2 KB ring in the pool, its RAM left to the app ((OGS) its state and
++ *                           packet buffer too: felucca-bsp FELUCCA_UAC_DATA_ATTR)
+  *   FM1B_UAC_OUT 1          USB audio output: the computer plays through the FM-1, mixed after the app, at MASTER
++ *   FM1B_UAC_SWITCH 0       1: (OGS) the USB audio input off until the app turns it on (plat_usb_audio); off, the FM-1 is
++ *                           a MIDI-only USB device, as a build without USB audio (not with the output or the console)
++ *   FM1B_UAC_I2S 0          1: (OGS) the USB audio input read from the I2S buffer itself: what the speaker plays (after
++ *                           MASTER), at any audio buffer (plat_audio_resume); a 1 KB rescue ring (FM1B_UAC_RING_POOL:
++ *                           in the pool); 44.1 kHz, not with the output
+  *   FM1B_TRS 1              MIDI in on the TRS jack
+  *   APP_TOUCH               velocity and pressure from the keys (lib/touch.h)
+  *   FM1B_BLE 0              Bluetooth MIDI (fm1.toml ble = true; tools/build.py --no-ble leaves it out)
+@@ -27,19 +33,36 @@
   *   FM1B_BACKUP 0           backup and restore of the app's objects over USB (fm1.toml backup = true: backup.c)
   *   FM1B_CPU2 0             the second core (fm1.toml cpu2 = true: cpu2.c, felucca-bsp's fm1_cpu1.h) */
  #include <stdint.h>
@@ -2608,7 +2703,7 @@ index 512374b..31b8434 100644
  #endif
  #include "fm1_time.h"
  #include "fm1_sys.h"
-@@ -53,9 +70,16 @@
+@@ -53,9 +76,16 @@
  #if FM1B_WIFI
  #define FL_UID 1                          /* the flash's unique ID: the WiFi MAC (plat_chip_uid) */
  #endif
@@ -2625,7 +2720,22 @@ index 512374b..31b8434 100644
  #include "fm1_clock.h"
  
  #include "libc.c"
-@@ -112,6 +136,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
+@@ -86,6 +116,14 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
+ #define FM1B_UAC_OUT 1            /* the computer plays through the FM-1 (USB audio output) */
+ #endif
+ #define FELUCCA_UAC_OUT FM1B_UAC_OUT
++#ifndef FM1B_UAC_SWITCH
++#define FM1B_UAC_SWITCH 0         /* (OGS) 1: USB audio off until plat_usb_audio(1); off = the MIDI-only device */
++#endif
++#define FELUCCA_UAC_SWITCH FM1B_UAC_SWITCH
++#ifndef FM1B_UAC_I2S
++#define FM1B_UAC_I2S 0            /* (OGS) 1: the USB audio input read from the I2S buffer (any audio buffer) */
++#endif
++#define FELUCCA_UAC_I2S FM1B_UAC_I2S
+ #ifndef FM1B_UAC_DEEP
+ #define FM1B_UAC_DEEP 0           /* 1: the USB audio input holds a half more (renders past ~40 % of their time
+                                    * otherwise run its ring dry: holds in the recording); its 4 KB ring in the pool */
+@@ -112,6 +150,9 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
  #endif
  #define FELUCCA_MIRROR FM1B_MIRROR /* usb.c's ring for mirror.c's frames */
  #define SXQ 128u                  /* the SysEx send ring, in packets: a whole screen-reader SAY (ANN_MAX + 9 bytes) */
@@ -2635,7 +2745,7 @@ index 512374b..31b8434 100644
  #include "usb.c"
  #ifndef FM1B_TRS
  #define FM1B_TRS 1
-@@ -121,6 +148,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
+@@ -121,6 +162,7 @@ static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIME
  #endif
  
  static uint8_t flash_ok;          /* JEDEC id matched at boot */
@@ -2643,7 +2753,7 @@ index 512374b..31b8434 100644
  #if FM1B_WIFI
  static uint8_t flash_uid[16];     /* the flash's factory unique ID (plat_chip_uid), read at boot */
  #endif
-@@ -140,20 +168,82 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
+@@ -140,20 +182,82 @@ static int st_read(uint32_t off, void *dst, uint32_t n)   /* 256-byte IRQ-off wi
      }
      return 0;
  }
@@ -2707,7 +2817,7 @@ index 512374b..31b8434 100644
 +        soft_end(f);
 +    }
 +    return rc;
- }
++}
 +static int soft_write(uint32_t off, const void *src, uint32_t n)
 +{
 +    const uint8_t *p = src;
@@ -2727,7 +2837,7 @@ index 512374b..31b8434 100644
 +        n -= chunk;
 +    }
 +    return 0;
-+}
+ }
 +/* OGS: store objects in the XDATA1 window too (app.h APP_STORE_MAP: 0xF8000, 0xFA000); plat_store_view reads them in
 + * place as any other (PLAT_DATA_OK covers the window) */
 +#define ST_RANGE_OK(off, n) (FL_STORE_OK(off, n) || FL_IN(off, n, FL_XDATA1_LO, FL_XDATA1_HI))
@@ -2736,7 +2846,7 @@ index 512374b..31b8434 100644
  #include "storage.c"
  
  struct bootguard_s { uint32_t magic, failed, pending; };
-@@ -180,13 +270,14 @@ static int ota_fread(uint32_t off, void *p, uint32_t n) { return st_read(off, p,
+@@ -180,13 +284,14 @@ static int ota_fread(uint32_t off, void *p, uint32_t n) { return st_read(off, p,
  static void ota_show(uint32_t step, int32_t code)
  {
      static const char *const STEP[] = {"", "PACKAGE", "CHECK HEAD", "LOADER", "CONFIRM", "RESTART"};
@@ -2755,7 +2865,7 @@ index 512374b..31b8434 100644
      fm1_delay_ms(1500);
  }
  static void radio_clean_exit(void);
-@@ -284,10 +375,11 @@ static int rs_note(uint32_t addr)                   /* (past the question: no se
+@@ -284,10 +389,11 @@ static int rs_note(uint32_t addr)                   /* (past the question: no se
  static int rs_playing(void) { return app_backup_playing() != 0; }
  static void rs_screen(const char *a, const char *b)
  {
@@ -2770,7 +2880,7 @@ index 512374b..31b8434 100644
  }
  static void rs_begin(void)                          /* a backup is coming: patient now (5 s a read, 2 min in all) */
  {
-@@ -299,6 +391,9 @@ static void rs_show(uint32_t pct)
+@@ -299,6 +405,9 @@ static void rs_show(uint32_t pct)
  {
      char b[8];
      uint32_t i = 0;
@@ -2780,7 +2890,7 @@ index 512374b..31b8434 100644
      if (pct >= 100u)
          b[i++] = '1';
      if (pct >= 10u)
-@@ -306,16 +401,20 @@ static void rs_show(uint32_t pct)
+@@ -306,16 +415,20 @@ static void rs_show(uint32_t pct)
      b[i++] = (char)('0' + pct % 10u);
      b[i++] = '%';
      b[i] = 0;
@@ -2805,7 +2915,7 @@ index 512374b..31b8434 100644
      ann_say("Restore from USB? It " APP_BACKUP_WHAT ". SEL: yes. HOME: no.", 0, ANN_NOW | ANN_KEEP);
      while (fm1_ms - t0 < 60000u) {
          uint32_t b = plat_buttons() & ~mirror_in_buttons() & ~remote.btn, down = b & ~was;
-@@ -353,4 +452,8 @@ static void bu_hold(int on) { app_backup_hold(on); }
+@@ -353,4 +466,8 @@ static void bu_hold(int on) { app_backup_hold(on); }
  #include "btdev.c"                /* Bluetooth MIDI devices for an app's page (lib/btdev.h) */
  #endif
  #include "app.c"
@@ -2815,7 +2925,7 @@ index 512374b..31b8434 100644
  #include "main_fm1.c"
 +
 diff --git a/host/plat_host.c b/host/plat_host.c
-index 85620fd..2540cc0 100644
+index 85620fd..fe00b9f 100644
 --- a/host/plat_host.c
 +++ b/host/plat_host.c
 @@ -44,6 +44,14 @@
@@ -2861,7 +2971,15 @@ index 85620fd..2540cc0 100644
      return 0;
  }
  int plat_data_write(uint32_t off, const void *src, uint32_t n)
-@@ -546,6 +560,7 @@ int plat_store_size(uint32_t obj)
+@@ -501,6 +515,7 @@ int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { (void)addr, (void)
+ void plat_host_patience(uint32_t try_ms, uint32_t total_ms) { (void)try_ms, (void)total_ms; }
+ static int uac_full;                            /* plat_usb_audio_full: the render at full level, MASTER after it */
+ void plat_usb_audio_full(int on) { uac_full = on != 0; }
++void plat_usb_audio(int on) { (void)on; }       /* (OGS) no USB here */
+ 
+ /* flash: one buffer per object, kept across a simulated reboot */
+ static uint8_t store[OBJ_NOBJ][PLAT_STORE_MAX];
+@@ -546,6 +561,7 @@ int plat_store_size(uint32_t obj)
      store_ready();
      return obj >= OBJ_NOBJ || store_len[obj] <= 0 ? -1 : store_len[obj];
  }
@@ -2869,7 +2987,7 @@ index 85620fd..2540cc0 100644
  int plat_store_save(uint32_t obj, const void *src, uint32_t len)
  {
      store_ready();
-@@ -557,9 +572,66 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
+@@ -557,9 +573,66 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
      store_writes++;
      return 0;
  }
@@ -2936,7 +3054,7 @@ index 85620fd..2540cc0 100644
  uint32_t plat_xruns(void) { return 0; }
  uint32_t plat_ticks24(void)                     /* the host's monotonic clock, at the device's rate */
  {
-@@ -569,7 +641,26 @@ uint32_t plat_ticks24(void)                     /* the host's monotonic clock, a
+@@ -569,7 +642,26 @@ uint32_t plat_ticks24(void)                     /* the host's monotonic clock, a
             (uint32_t)t.tv_nsec % 1000u * PLAT_TICKS_PER_US / 1000u;
  }
  
@@ -2963,7 +3081,17 @@ index 85620fd..2540cc0 100644
  /* the second core, simulated: a job runs at once, in order (the same sums as the device's split) */
  static int cpu2_on;
  int plat_cpu2_set(int on) { cpu2_on = on; return 0; }
-@@ -749,6 +840,7 @@ static int sim_backup(const char *path)
+@@ -589,6 +681,9 @@ uint32_t plat_cpu2_bad(void) { return 0; }
+ int plat_cpu2_barred(void) { return 0; }
+ uint32_t plat_cpu2_stack(void) { return 0; }
+ #endif
++#if !defined(APP_HOST_CPU2)
++uint32_t plat_cnum(void) { return 0; }   /* (OGS E7-2) one core here: jobs run at once, on it */
++#endif
+ 
+ /* -------------------------------------------------------------- app --- */
+ #define ANN_NAME APP_NAME " " APP_VERSION
+@@ -749,6 +844,7 @@ static int sim_backup(const char *path)
      fclose(f);
      return 0;
  }
@@ -2971,7 +3099,7 @@ index 85620fd..2540cc0 100644
  static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10 playing, 3 the head, 4..6 damaged */
  {
      size_t n, pos = 16;
-@@ -775,16 +867,19 @@ static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10
+@@ -775,16 +871,19 @@ static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10
      if (pos + 4 != n || sim_rd32(sim_img + pos) != sim_crc32(0, sim_img, pos))
          return 6;
      pos = 16;
@@ -2993,7 +3121,7 @@ index 85620fd..2540cc0 100644
  }
  #endif
  
-@@ -957,9 +1052,9 @@ static void run_ms(uint32_t ms)
+@@ -957,9 +1056,9 @@ static void run_ms(uint32_t ms)
  #endif
          while (audio_due_ms <= (double)now_ms) {      /* APP_BLOCK-frame blocks, as the device renders them */
              double t0 = now_ns(), dt;
@@ -3005,7 +3133,7 @@ index 85620fd..2540cc0 100644
                  for (k = 0; k < 2u * APP_BLOCK; k++)
                      blk[k] = (int32_t)((float)blk[k] * g);
              }
-@@ -1068,6 +1163,18 @@ static int expect(const char *what, const char *val)
+@@ -1068,6 +1167,18 @@ static int expect(const char *what, const char *val)
          got = (int)store_writes;
      else if (!strcmp(what, "store_tries"))
          got = (int)store_tries;
@@ -3024,7 +3152,7 @@ index 85620fd..2540cc0 100644
  #if FM1B_BACKUP
      else if (!strcmp(what, "restore_rc"))
          got = restore_rc;
-@@ -1339,6 +1446,7 @@ int main(int argc, char **argv)
+@@ -1339,6 +1450,7 @@ int main(int argc, char **argv)
              plat_host_exact = 0;
          } else if (!strcmp(cmd, "master")) {
              master = (uint32_t)atoi(a);
@@ -3032,7 +3160,7 @@ index 85620fd..2540cc0 100644
              run_ms(40);                         /* as the device's smoothing settles */
          } else if (!strcmp(cmd, "midi")) {
              int dev = !strcmp(a, "BLE-DEV"), p = dev ? PORT_BLE : find_name(PORT_N, NPORTS, a);
-@@ -1467,6 +1575,12 @@ int main(int argc, char **argv)
+@@ -1467,6 +1579,12 @@ int main(int argc, char **argv)
              fclose(f);
          } else if (!strcmp(cmd, "flash_fail")) {
              store_fail = atoi(a);
@@ -3045,7 +3173,7 @@ index 85620fd..2540cc0 100644
          } else if (!strcmp(cmd, "clock")) {           /* clock N [MS]: N MIDI clocks in (F8), MS apart (default 21) */
              int n = atoi(a), gap = b[0] ? atoi(b) : 21;
              for (; n > 0; n--) {
-@@ -1518,6 +1632,7 @@ int main(int argc, char **argv)
+@@ -1518,6 +1636,7 @@ int main(int argc, char **argv)
                      return 2;
                  }
              } else {                                  /* (the device's message after it: main_fm1.c usb_cmd) */
@@ -3054,7 +3182,7 @@ index 85620fd..2540cc0 100644
                  app_say(restore_rc == 10 ? "STOP FIRST" : "RESTORE FROM USB",
                          !restore_rc ? "RESTORED" : restore_rc == 10 ? "then restore" : "NOT RESTORED");
 diff --git a/include/plat.h b/include/plat.h
-index 2140404..7d9e87f 100644
+index 2140404..07bf318 100644
 --- a/include/plat.h
 +++ b/include/plat.h
 @@ -34,7 +34,10 @@ uint32_t plat_ms(void);
@@ -3068,7 +3196,18 @@ index 2140404..7d9e87f 100644
  int plat_battery(void);                /* the battery: 0 (empty) .. 3 (full), 4 a USB host powers the FM-1, -1 not read
                                          * yet (the keys' readings own the converter: APP_KEY_SENSE) */
  
-@@ -200,6 +203,39 @@ int plat_store_size(uint32_t obj);                           /* its length in by
+@@ -181,6 +184,10 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms);   /* each try's wai
+ /* USB audio full (FM1B_UAC): 1, the USB audio input at full level (the app's render at gain 4096), MASTER for the
+  * speaker and headphones only; 0, both at MASTER (the default) */
+ void plat_usb_audio_full(int on);
++/* (OGS) USB audio on or off (FM1B_UAC_SWITCH; main loop): off, the FM-1 is a MIDI-only USB device, as a build without USB
++ * audio; on, recordable too. Off at the start: a call from app_init sets it before USB starts; a change later drops the FM-1
++ * off the bus and the computer finds it again within about a second, with the other face. Without FM1B_UAC_SWITCH: nothing */
++void plat_usb_audio(int on);
+ 
+ /* the keys' velocity and pressure (an app with APP_KEY_SENSE): on, the scan reads the keys on the analog rows and
+  * hands each reading to the app (app_key_sample, app_key_probe); off by default */
+@@ -200,6 +207,39 @@ int plat_store_size(uint32_t obj);                           /* its length in by
                                                                 * wants it whole or not at all checks it first) */
  int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
  #define PLAT_STORE_MAX 3840u           /* bytes per object */
@@ -3108,7 +3247,7 @@ index 2140404..7d9e87f 100644
  /* The objects are the app's (app.h): an enum that includes OBJ_PANEL (the panel calibration, the platform's) and
   * ends with OBJ_NOBJ, and APP_STORE_MAP, each object's flash offset: two 4 KiB sectors (A/B) from there, inside the
   * data area (0x97000..0xDFFFF) or Felucca's settings sector pair at 0xFC000. An object's number is written in its
-@@ -209,6 +245,14 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
+@@ -209,6 +249,14 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
  uint32_t plat_cpu_pct(void);
  uint32_t plat_xruns(void);
  
@@ -3123,7 +3262,7 @@ index 2140404..7d9e87f 100644
  /* a free-running count of PLAT_TICKS_PER_US ticks a microsecond, for timing spans shorter than plat_ms can: a part of
   * the render, say. Device: TIMER4, from the 24 MHz crystal (one register read); host: its monotonic clock, at the same
   * rate. No lock and no state, so the audio interrupt and the tick may call it too. It wraps every 2^32 ticks (179 s):
-@@ -216,6 +260,47 @@ uint32_t plat_xruns(void);
+@@ -216,6 +264,47 @@ uint32_t plat_xruns(void);
  #define PLAT_TICKS_PER_US 24u
  uint32_t plat_ticks24(void);
  
@@ -3171,7 +3310,23 @@ index 2140404..7d9e87f 100644
  /* The second core (fm1.toml cpu2 = true: FM1B_CPU2; felucca-bsp's chip/fm1_cpu1.h, Melodee's): a worker for a part of
   * the render. Start it in app_init (the one time it may start: at power-on, before the audio and the timers); the
   * render hands it a job, does its own share, then waits for it. One job at a time. A failure (it misread a job, it
-@@ -254,6 +339,9 @@ uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone,
+@@ -237,6 +326,15 @@ int plat_cpu2_gave_up(void);           /* why it is off: 0 no, 1 it misread a jo
+ uint32_t plat_cpu2_bad(void);          /* the jobs it misread */
+ int plat_cpu2_barred(void);            /* 1: one core until power-off (given up, or the first core crashed beside it) */
+ uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone, in bytes */
++/* (OGS E7-2) the core this code runs on, 0 or 1: state each core keeps for itself while both run the same code (a job
++ * of one track on the second core while the first goes on to the next). A pure read: within a function the compiler
++ * may read it once. Host: 0, or the app's own simulation (APP_HOST_CPU2: 1 inside a second-core job) */
++#if defined(PLAT_HOST)
++uint32_t plat_cnum(void);
++#else
++#include "fm1_cnum.h"
++#define plat_cnum() fm1_core()
++#endif
+ 
+ /* the app's optional hooks (app.h defines the macro when it has the function):
+  *   APP_TICK        void app_tick(void)           1 kHz, in the timer interrupt (a clock, a sequencer)
+@@ -254,6 +352,9 @@ uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone,
   *                   from the scan's interrupt
   *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB the platform does not take
   *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
@@ -3429,7 +3584,7 @@ index 6ab96c2..e28e8ce 100644
      ok(run(["restore", path], dev, ask=lambda p: False) == 1 and dev.req is None,
         "not confirmed here: cancelled, nothing sent")
 diff --git a/tools/build.py b/tools/build.py
-index 9a8e9f2..bf3c3e7 100755
+index 9a8e9f2..c84126f 100755
 --- a/tools/build.py
 +++ b/tools/build.py
 @@ -18,6 +18,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
@@ -3440,7 +3595,14 @@ index 9a8e9f2..bf3c3e7 100755
    include = ["dsp/lib"]      more include directories, relative to APP_DIR
    device_include = ["inc"]   include directories for the firmware only (headers the toolchain lacks)
    mmio_skip = ["dsp/lib/"]   paths whose numbers are not addresses (a library's tables): the register check skips
-@@ -43,7 +44,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
+@@ -40,10 +41,14 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
+   ble_central = true         and the FM-1 connects to Bluetooth MIDI devices too (FM1B_BLE_CENTRAL), beside a computer
+   usb_audio_in = true        the FM-1 recordable over USB (FM1B_UAC; the default: true)
+   usb_audio_out = true       a computer plays through the FM-1 over USB (FM1B_UAC_OUT; the default: true)
++  usb_audio_switch = true    (OGS) the USB audio input off until the app turns it on (FM1B_UAC_SWITCH: plat_usb_audio);
++                             off, the FM-1 is a MIDI-only USB device as without USB audio (not with usb_audio_out)
++  usb_audio_i2s = true       (OGS) the USB audio input read from the I2S buffer (FM1B_UAC_I2S): what the speaker plays,
++                             at any audio buffer (plat_audio_resume); 44.1 kHz only, not with usb_audio_out
    mirror = true              the screen and panel mirrored over USB (FM1B_MIRROR: device/mirror.c; web/mirror/,
                               tools/fm1_mirror.py), the panel played from the host; FM1B_MIRROR=1 in the environment
                               builds it in whatever fm1.toml says (an app's demo build), FM1B_POOL_SPARE=N the
@@ -3449,7 +3611,7 @@ index 9a8e9f2..bf3c3e7 100755
    backup = true              backup and restore of the app's saved objects over USB (FM1B_BACKUP: device/backup.c;
                               tools/fm1_backup.py); app.h gives APP_BACKUP_OBJS, _MAGIC, _VERSION and the app_backup_* hooks
    cpu2 = true                the second core (FM1B_CPU2: device/cpu2.c, plat_cpu2_* in plat.h, on felucca-bsp's
-@@ -65,6 +66,21 @@ app.h); the build prints what it has.
+@@ -65,9 +70,26 @@ app.h); the build prints what it has.
    net_cflags = ["-DX=0"]     more flags for those
    gen = ["tools/places.py --out {gen}/places.h"]   the app's generators, run before the build (relative to APP_DIR;
                               {gen} is the generated headers' directory, on the include path)
@@ -3471,7 +3633,12 @@ index 9a8e9f2..bf3c3e7 100755
    asm = ["cpu1/entry.S"]     the app's own assembly units (relative to APP_DIR), assembled as felucca-bsp's are; an
                               app's hardware code outside the BSP (its own second core, say) is the app's to keep
                               apart (vendored, so the register check leaves it)
-@@ -124,8 +140,13 @@ PRODUCT = None                      # package identity (fm1.toml id_prefix; see
++  pool_spare = 2048          (OGS 3.1.0) the pool's free tail the build insists on, bytes (default 4096; nothing uses the tail:
++                             the guard band and the stack lie above _guard0, watched by the guard)
+   ir_pass = "tools/size_fns.py"   a pass over the LLVM IR of each unit before its code is made (relative to APP_DIR):
+                              the build compiles unity.c and each o2 unit to IR without the optimiser, runs
+                              `ir_pass IN.ll OUT.ll [UNIT]` (UNIT: an o2 unit's path relative to APP_DIR; none for
+@@ -124,8 +146,13 @@ PRODUCT = None                      # package identity (fm1.toml id_prefix; see
  VERSION = None                      # APP_VERSION for release builds (default: "DEV", device/unity.c)
  BLE = False                         # fm1.toml ble = true, unless --no-ble
  WIFI = False                        # fm1.toml wifi = true
@@ -3485,7 +3652,7 @@ index 9a8e9f2..bf3c3e7 100755
  BT_SYMS = ("btstack_init", "bt_ble_init", "bt_max_pwr_set", "le_controller_set_mac", "lmp_set_sniff_disable",
             "shim_os_init", "ble_midi_send_many")
  
-@@ -225,6 +246,74 @@ def tc(tool, *args):
+@@ -225,6 +252,74 @@ def tc(tool, *args):
      return r.stdout
  
  
@@ -3560,7 +3727,7 @@ index 9a8e9f2..bf3c3e7 100755
  def tc_all(*cmds):
      # at most 4 at once: a podman machine drops concurrent container connections (ssh EOF)
      with ThreadPoolExecutor(min(len(cmds), int(os.environ.get("FM1B_JOBS", "4")))) as ex:
-@@ -305,6 +394,8 @@ def build_loader():
+@@ -305,6 +400,8 @@ def build_loader():
      if not image or len(image) > 0x14000:
          raise SystemExit("loader: image empty or too big")
      ota = ldr_wrap(image)
@@ -3569,16 +3736,23 @@ index 9a8e9f2..bf3c3e7 100755
      (LDR / "ota.bin").write_bytes(ota)
      bss = [int(ln.split()[0], 16) for ln in syms.splitlines() if ln.rstrip().endswith("_bss_end")]
      print(f"loader: image {len(image)} B at {LOADER_LOAD:#x}" + (f", bss end {bss[0]:#x}" if bss else ""))
-@@ -543,6 +634,8 @@ def build_app():
+@@ -543,10 +640,13 @@ def build_app():
      if WIFI:
          flags += ["-DFM1B_WIFI=1", "-DSHIM_WIFI=1", *inc(SRC / "ble" / "shim")]
      flags += opt_flags()
+-    for key, flag in (("usb_audio_in", "FM1B_UAC"), ("usb_audio_out", "FM1B_UAC_OUT")):
 +    if RTLZ:
 +        flags.append("-DFM1B_RTLZ=1")               # (OGS 2.1.0) .ram_text packed: main_fm1.c unpacks it
-     for key, flag in (("usb_audio_in", "FM1B_UAC"), ("usb_audio_out", "FM1B_UAC_OUT")):
++    for key, flag in (("usb_audio_in", "FM1B_UAC"), ("usb_audio_out", "FM1B_UAC_OUT"), ("usb_audio_switch", "FM1B_UAC_SWITCH"),
++                      ("usb_audio_i2s", "FM1B_UAC_I2S")):
          if key in CONF and flag not in os.environ:
              flags.append(f"-D{flag}={int(bool(CONF[key]))}")
-@@ -593,27 +686,42 @@ def build_app():
+-    for flag in ("FM1B_CDC", "FM1B_UAC", "FM1B_UAC_OUT", "FM1B_TRS"):
++    for flag in ("FM1B_CDC", "FM1B_UAC", "FM1B_UAC_OUT", "FM1B_UAC_SWITCH", "FM1B_UAC_I2S", "FM1B_TRS"):
+         v = os.environ.get(flag)    # unset: fm1.toml's, the app's (app.h) or the platform's default (device/unity.c)
+         if v in ("0", "1"):
+             flags.append(f"-D{flag}={v}")
+@@ -593,27 +693,42 @@ def build_app():
              if r.returncode:
                  sys.stderr.write(r.stderr)
                  raise SystemExit(f"build: {ir} failed")
@@ -3627,7 +3801,7 @@ index 9a8e9f2..bf3c3e7 100755
                                 ("common/bin/objdump", "-t", elf),
                                 ("common/bin/objdump", "-d", f"-mcpu={CPU}", elf),
                                 ("common/bin/objdump", "-d", f"-mcpu={CPU}", "-j", ".ram_text", elf))
-@@ -622,22 +730,429 @@ def build_app():
+@@ -622,22 +737,429 @@ def build_app():
      def symv(name):
          return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
      img = bytearray((OUT / "text.bin").read_bytes())
@@ -3704,7 +3878,7 @@ index 9a8e9f2..bf3c3e7 100755
 +
 +
 +def isle_cut(elf, syms, symv):
-+    """(OGS 2.3, miejsce M4) the code and constants the link put in the islands (device/app.ld .isle0-.isle6: the
++    """(OGS 2.3, miejsce M4) the code and constants the link put in the islands (device/app.ld .isle0-.isle7: the
 +    sections .isleK.* that an app's ir_pass names, each function reported as "ISLEFN K UNIT NAME") -> ISLE_CODE, each
 +    island's bytes from its start (islands_layout puts the resources after them). Checked: the islands are where the
 +    loader writes them, each is as long as its symbols say, and a function the pass sent to an island is in it (or
@@ -4058,7 +4232,7 @@ index 9a8e9f2..bf3c3e7 100755
  def mul64_near_loads(dis, window=4):
      """functions with a load in flight beside a 32x32->64-bit multiply (rN_rM = rA * rB): one up to two instructions
      before it, or one after it before its product is used (using it waits for the multiply). On the FM-1 such code
-@@ -686,13 +1201,21 @@ def check(img, syms, dis, rt):
+@@ -686,13 +1208,21 @@ def check(img, syms, dis, rt):
            for m2 in [re.search(r"^([0-9a-f]+) .*\s" + n + r"$", syms, re.M)] if m2]
      in_c1 = (lambda ln: (mm2 := LINE.match(ln)) is not None and c1[0] <= int(mm2.group(1), 16) < c1[1]) \
          if len(c1) == 2 else (lambda ln: False)   # (the second core's loop: it may call into the flash, see the top)
@@ -4082,7 +4256,7 @@ index 9a8e9f2..bf3c3e7 100755
      skip_fns, fn = set(CONF.get("rom_check_skip", [])), ""
      for ln in dis.splitlines():     # nothing may call or load an address in the chip ROM
          mm = LINE.match(ln)
-@@ -720,7 +1243,7 @@ def check(img, syms, dis, rt):
+@@ -720,7 +1250,7 @@ def check(img, syms, dis, rt):
          else:
              notes.append("--no-ble: no Bluetooth code linked")
      if len(img) > APP_SLOT:
@@ -4091,7 +4265,7 @@ index 9a8e9f2..bf3c3e7 100755
      # the FPU is single precision; a soft-double routine in the image means a double crept in
      soft = sorted(set(re.findall(r"\s(__(?:add|sub|mul|div|neg|cmp|eq|ne|lt|le|gt|ge|un|extendsf|truncdf|fixdf|fixunsdf|floatsidf|floatunsidf|floatdidf)\w*df\w*)$", syms, re.M)))
      if soft and (BLE or WIFI):
-@@ -733,9 +1256,11 @@ def check(img, syms, dis, rt):
+@@ -733,9 +1263,13 @@ def check(img, syms, dis, rt):
      def sym(name):
          mm = re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M)
          return int(mm.group(1), 16) if mm else 0
@@ -4102,10 +4276,12 @@ index 9a8e9f2..bf3c3e7 100755
      pool = sym("_pool_end") - sym("_pool_start")
 -    ram, pool_max, spare = (128 * 1024, 0x4C000, 2048) if WIFI else (96 * 1024, 0x54000, 8192)   # (app_wifi.ld)
 +    ram, pool_max, spare = (128 * 1024, 0x4C000, 2048) if WIFI else (96 * 1024, sym("_guard0") - sym("_pool_start"), 4096)   # (app_wifi.ld)
++    if str(CONF.get("pool_spare", "")).isdigit():          # (OGS 3.1.0) the app's own floor (fm1.toml pool_spare)
++        spare = int(CONF["pool_spare"])
      if os.environ.get("FM1B_POOL_SPARE", "").isdigit():   # an app's own build for itself (a demo build with mirror)
          spare = int(os.environ["FM1B_POOL_SPARE"])
      notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram}; pool {pool} B of {pool_max}")
-@@ -743,6 +1268,8 @@ def check(img, syms, dis, rt):
+@@ -743,6 +1277,8 @@ def check(img, syms, dis, rt):
          errors.append("RAM region overflow")
      if pool_max - pool < spare:                   # keep some of the pool spare
          errors.append(f"pool headroom {pool_max - pool} B < {spare} B")
@@ -4114,7 +4290,7 @@ index 9a8e9f2..bf3c3e7 100755
      return errors, notes
  
  
-@@ -908,7 +1435,7 @@ def build_web():
+@@ -908,7 +1444,7 @@ def build_web():
  
  
  def main():
@@ -4123,7 +4299,7 @@ index 9a8e9f2..bf3c3e7 100755
      ap = argparse.ArgumentParser()
      ap.add_argument("app", type=Path, help="the app's directory (with fm1.toml)")
      ap.add_argument("--release", metavar="X.Y[.Z]", help="release build: identity id_prefix + XXYYZZ, version string X.Y[.Z]")
-@@ -922,6 +1449,7 @@ def main():
+@@ -922,6 +1458,7 @@ def main():
      NAME = CONF.get("name", APP.name).lower()
      BLE = bool(CONF.get("ble")) and not a.no_ble
      WIFI = bool(CONF.get("wifi"))
@@ -4131,7 +4307,15 @@ index 9a8e9f2..bf3c3e7 100755
      CPU2 = (bool(CONF.get("cpu2")) and os.environ.get("FM1B_CPU2") != "0") or os.environ.get("FM1B_CPU2") == "1"
      if BLE and WIFI:
          raise SystemExit("fm1.toml: ble and wifi together are not supported yet (one radio a build; --no-ble for WiFi)")
-@@ -979,9 +1507,22 @@ def main():
+@@ -973,15 +1510,30 @@ def main():
+     parts = [("Bluetooth MIDI", BLE), ("Bluetooth MIDI devices", BLE and bool(CONF.get("ble_central"))), ("WiFi", WIFI),
+              ("USB audio in", on("usb_audio_in", "FM1B_UAC", True)),
+              ("USB audio out", on("usb_audio_out", "FM1B_UAC_OUT", True) and on("usb_audio_in", "FM1B_UAC", True)),
++             ("USB audio on / off", on("usb_audio_switch", "FM1B_UAC_SWITCH", False) and on("usb_audio_in", "FM1B_UAC", True)),
++             ("USB audio from the I2S buffer", on("usb_audio_i2s", "FM1B_UAC_I2S", False) and on("usb_audio_in", "FM1B_UAC", True)),
+              ("screen mirroring", bool(CONF.get("mirror")) or os.environ.get("FM1B_MIRROR") == "1"), ("backup and restore", bool(CONF.get("backup")) and os.environ.get("FM1B_BACKUP") != "0"),
+              ("the second core", CPU2),
+              ("velocity and pressure", any(re.search(r"^#define APP_TOUCH\b", f.read_text(errors="ignore"), re.M)
                                              for f in APP.glob("*.h")))]
      print("parts    " + ", ".join(n for n, x in parts if x) + "  (not built in: " +
            (", ".join(n for n, x in parts if not x) or "none") + ")")
@@ -4251,7 +4435,7 @@ index eb69903..f21dc2a 100755
  # seconds; the tests shorten them
  DELAY = {"open": 0.3, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,
 diff --git a/tools/fm1pkg_make.py b/tools/fm1pkg_make.py
-index a47fa2b..29c4598 100755
+index a47fa2b..4c5dd47 100755
 --- a/tools/fm1pkg_make.py
 +++ b/tools/fm1pkg_make.py
 @@ -11,11 +11,23 @@
@@ -4279,7 +4463,7 @@ index a47fa2b..29c4598 100755
  """
  import argparse
  import os
-@@ -30,6 +42,15 @@ KEY = 0x980F
+@@ -30,6 +42,16 @@ KEY = 0x980F
  FLASH_HDR = bytes.fromhex("20022f104cc900f00f001010a4ff4e5d0b41e0cd781dc856417fb367cf9f")
  UFW_CHIP = b"AC791N"
  SDK = None
@@ -4288,14 +4472,15 @@ index a47fa2b..29c4598 100755
 +RES_AT = 0x14                                        # the entry's byte with the region's flash address (LDR_RES_AT)
 +XRES_WINDOWS = ((0xE5000, 0xE7000),)                 # where the loader lets one be (LDR_X1_LO, LDR_X1_HI)
 +ISL_TYPE = 103                                       # (OGS 2.3) the islands' pack (ldr_core.c LDR_ISL_TYPE)
-+ISL_N = 7                                            # the loader's islands (LDR_ISL_N), ISL_SIZE each
++ISL_N = 8                                            # the loader's islands (LDR_ISL_N), ISL_SIZE each
 +ISL_SIZE = 0x2000
-+ISL_AT = (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000, 0x9D000, 0xDD000)   # where the loader writes them (ldr_core.c LDR_ISL;
-+                                                     # device/app.ld ISLE0-6; (OGS 2.3, miejsce: opcja 1) 5 and 6 added)
++ISL_AT = (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000, 0x9D000, 0xDD000, 0x98000)   # where the loader writes them (ldr_core.c
++                                                     # LDR_ISL; device/app.ld ISLE0-7; (OGS 2.3, miejsce: opcja 1) 5 and 6 added;
++                                                     # (OGS 3.1.0, USB AUDIO) 7: the halves of OBJ_MTX's and OBJ_MAC's pairs)
  
  
  def _crc_table():
-@@ -147,13 +168,54 @@ def flash_image(app, key):
+@@ -147,13 +169,54 @@ def flash_image(app, key):
      return bytes(f)
  
  
@@ -4353,7 +4538,7 @@ index a47fa2b..29c4598 100755
          e[0x40:0x40 + len(name)] = name.encode()
          ents.append((e, off, d))
          off += len(d)
-@@ -195,10 +257,18 @@ def main():
+@@ -195,10 +258,18 @@ def main():
      ap.add_argument("--product", default="FM-1_900")
      ap.add_argument("--key", type=lambda s: int(s, 0), default=KEY)
      ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
@@ -5190,10 +5375,26 @@ index 482c784..5937592 100644
      return s2;
    }
 diff --git a/web/installer.html b/web/installer.html
-index 6e65819..e36ac9e 100644
+index 6e65819..5562225 100644
 --- a/web/installer.html
 +++ b/web/installer.html
-@@ -147,11 +147,14 @@ const TEXT = {
+@@ -62,6 +62,7 @@
+   <h1>Install {{NAME}}</h1>
+   <p data-t="intro">Connect the FM-1 by USB, then press Install. It works in Chrome or Edge; the browser asks once to allow MIDI: allow it.</p>
+   <p data-t="warn">Do not unplug the USB cable while writing.</p>
++  <p data-t="incomplete">If the FM-1 shows THE INSTALL IS NOT COMPLETE, install again here.</p>
+   <p class="small" data-t="direct"></p>
+   <p class="small"><span data-t="brick"></span>
+     <a href="https://github.com/hugelton/felucca-bsp/tree/main/tools" data-t="bricklink">recovering an FM-1 that won't start</a></p>
+@@ -129,6 +130,7 @@ const TEXT = {
+     intro: "FM-1 を USB で接続し、「インストール」を押してください。Chrome か Edge で使えます。ブラウザが MIDI の使用許可を一度求めるので、許可してください。",
+     newtab: "（新しいタブで開きます）", progress: "進行状況", pct: " {n}%",
+     warn: "書き込み中は USB を抜かないでください。",
++    incomplete: "FM-1 に THE INSTALL IS NOT COMPLETE と表示されたら、このページからもう一度インストールしてください。",
+     install: "インストール", other: "English",
+     manual: "{{NAME}} のページへ",
+     direct: "USB ケーブルはパソコンに直接つないでください。Probe や Transporter などの機材は不要です。",
+@@ -147,11 +149,14 @@ const TEXT = {
      nomidi: "このブラウザでは使えません。Chrome か Edge で開いてください。", loadfail: "読み込めませんでした: ",
      start: "開始します", verify: "確認中", loader: "書き込みモードに切り替え中", write: "書き込み中",
      reboot: "再起動中", done: "完了しました", stopped: "途中で止まりました。USB を挿し直してもう一度押してください。",
@@ -5208,7 +5409,15 @@ index 6e65819..e36ac9e 100644
      noloader: "書き込みモードの FM-1 が見つかりません。USB を挿し直してもう一度押してください（終わるまで書き込みモードのままです）。",
      noreturn: "FM-1 が戻ってきません。電源を入れ直してください。",
      mismatch: "書き込みは終わりましたが、FM-1 が別のバージョンを報告しています: ",
-@@ -197,11 +200,14 @@ const TEXT = {
+@@ -179,6 +184,7 @@ const TEXT = {
+     intro: "Connect the FM-1 by USB, then press Install. It works in Chrome or Edge; the browser asks once to allow MIDI: allow it.",
+     newtab: " (opens in a new tab)", progress: "Progress", pct: ", {n} percent",
+     warn: "Do not unplug the USB cable while writing.",
++    incomplete: "If the FM-1 shows THE INSTALL IS NOT COMPLETE, install again here.",   // (OGS 3.1.0) as on ogsynth.cc/install since 3.0.0
+     install: "Install", other: "日本語",
+     manual: "Back to {{NAME}}",
+     direct: "Connect the USB cable directly to the computer. No probe or Transporter is needed.",
+@@ -197,11 +203,14 @@ const TEXT = {
      nomidi: "This browser cannot do it. Open the page in Chrome or Edge.", loadfail: "Could not load: ",
      start: "Starting", verify: "Verifying", loader: "Switching to update mode", write: "Writing",
      reboot: "Restarting", done: "Done", stopped: "Stopped. Replug the USB cable and press Install again.",
@@ -5223,7 +5432,7 @@ index 6e65819..e36ac9e 100644
      noloader: "The FM-1 in update mode was not found. Replug the USB cable and press Install again (it stays in update mode until it is finished).",
      noreturn: "The FM-1 did not come back. Power-cycle it.",
      mismatch: "Written, but the FM-1 reports another version: ",
-@@ -229,7 +235,7 @@ const TEXT = {
+@@ -229,7 +238,7 @@ const TEXT = {
  let lang = "en";                                 /* English first; 日本語 is a click away */
  const t = (k) => TEXT[lang][k];
  /* what happens goes to two regions: #status (polite) the steps and the progress, #alert a failure */
@@ -5232,7 +5441,7 @@ index 6e65819..e36ac9e 100644
                         "noreturn", "mismatch", "badpkg", "stockbad", "bootrefused"]);
  let lastKey = null, lastArg = "", lastPct = null;
  const textOf = (k, arg, pct) => t(k) + arg + (pct == null ? "" : t("pct").replace("{n}", pct));
-@@ -262,9 +268,11 @@ const say = (txt) => { lastKey = null; $("alert").textContent = ""; $("status").
+@@ -262,9 +271,11 @@ const say = (txt) => { lastKey = null; $("alert").textContent = ""; $("status").
  /* follows the newest line, unless the reader has scrolled up to look at an earlier one */
  const log = (t) => {
    const el = $("log"), atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
@@ -5245,7 +5454,7 @@ index 6e65819..e36ac9e 100644
  let image = null, boot = null;
  const meta = /*META*/;
  /* the firmware's own steps around an install (its site's install_app script, or none): before(midi, ui) runs before
-@@ -309,6 +317,12 @@ window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault
+@@ -309,6 +320,12 @@ window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault
      image = logicalImage(pkg);
      say(`{{NAME}} ${meta.version}`);
      $("go").disabled = false;
@@ -5258,7 +5467,7 @@ index 6e65819..e36ac9e 100644
    } catch (e) { sayK("loadfail", e.message); }
    /* m-bootloader: offered only when its package is here and is the one the site was made with */
    try {
-@@ -353,12 +367,115 @@ function confirmed(withBoot) {
+@@ -353,12 +370,115 @@ function confirmed(withBoot) {
    return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "go"), { once: true }));
  }
  
@@ -5378,7 +5587,7 @@ index 6e65819..e36ac9e 100644
    let appState = null;
    if (APP && APP.before && !isStock) {
      try { appState = await APP.before(midi, appUi); }
-@@ -389,20 +506,35 @@ async function run(img, product, isStock, sha256) {
+@@ -389,20 +509,35 @@ async function run(img, product, isStock, sha256) {
        if (k === "bootstart" || k === "bootwrite") sayK(k);
        if (k === "bootdone") { $("bar").value = 100; sayK("bootdone"); }
      };
@@ -5427,7 +5636,7 @@ index 6e65819..e36ac9e 100644
      }
    } catch (e) {
      if (isStock && e && e.code === "mismatch") { $("bar").value = 100; sayK("stockdone"); }   /* stock names itself its own way */
-@@ -410,6 +542,7 @@ async function run(img, product, isStock, sha256) {
+@@ -410,6 +545,7 @@ async function run(img, product, isStock, sha256) {
      else sayK("error", e && e.message);
      log(String(e && e.stack || e));
    }
@@ -5435,7 +5644,7 @@ index 6e65819..e36ac9e 100644
    if (installed && APP && APP.after && !isStock) {
      try { await APP.after(midi, appUi, appState); }
      catch (e) { say(String(e && e.message || e)); log(String(e && e.stack || e)); }
-@@ -417,6 +550,7 @@ async function run(img, product, isStock, sha256) {
+@@ -417,6 +553,7 @@ async function run(img, product, isStock, sha256) {
    writing = false;
    $("go").disabled = !image;
    $("stockgo").disabled = !stock;
