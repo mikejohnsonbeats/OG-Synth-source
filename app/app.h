@@ -9,7 +9,7 @@
 #define APP_NAME "OG SYNTH"
 #define APP_INSTALL_AT "OGSYNTH.CC/INSTALL"   /* (3.1.0) ekran „THE INSTALL IS NOT COMPLETE” (fm1-base safe_main): gdzie zainstalować
                                               * jeszcze raz; warianty z własną stroną — swój adres albo bez */
-#define OGS_VERSION "3.1.0"   /* GLO > SYSTEM > INFO */
+#define OGS_VERSION "3.1.1"   /* GLO > SYSTEM > INFO */
 /* (2.1.2, miejsce −160 B) czułość klawiszy (fm1-base lib/touch.c, touch_config) liczy krzywą tą samą wspólną kopią fm_exp2f z ogs_fx.c
  * (-O2, app.c ogs_m_*) zamiast drugiej, wklejonej — ta sama funkcja, ta sama arytmetyka */
 float ogs_m_exp2f(float x);

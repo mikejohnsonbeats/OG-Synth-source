@@ -1,5 +1,11 @@
 # Changelog
 
+## v3.1.1 — 2026-12-14
+Źródła MPL OG Synth 3.1.1 „Glide select”: zaznaczenie skoków i punktów wibrato w edycji GLIDE (SEL + SELECT), K3 czasu siatką ALGO
+i SEL + K3 = MOVE jak w NOTES (bez trybu MOVE), LAB > SOUNDS dla perkusji (które dźwięki się losują) — zmiany głównie w części
+własnej, której tu nie ma; tu app.c (wejście: SEL + SELECT w edycji GLIDE, klawisze na stronie SOUNDS, pola ui), app.h (numer
+wersji) i app/docs/MANUAL.md. Pliki = tag v3.1.1 OG-Synth (app.c: komentarze bez nazw gałęzi, jak od 2.2.0).
+
 ## v3.1.0 — 2026-12-12
 Źródła MPL OG Synth 3.1.0 „USB Audio”: GLO > AUDIO > USB AUDIO (FM-1 także jako wejście audio USB: nagrywanie do komputera,
 telefonu lub tabletu przez ten sam kabel; domyślnie OFF = samo MIDI, jak dotąd), wspólna kolejka rdzeni w MULTI, bezpieczniejsza

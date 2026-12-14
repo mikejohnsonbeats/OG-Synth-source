@@ -226,13 +226,18 @@ arpeggiator's settings (chapter 7).
   in like a preset change, without a click. LAB never touches how the sound plays: MONO / POLY, VOICES, UNISON, GLIDE, BEND,
   LEGATO, PRIORITY. Another preset or engine (PRESETS, Program Change, MIDI) closes LAB, like leaving it. The LAB knobs keep
   their settings until power-off. On FM6 with **GLO > PLAY > FM ENGINE: CLASSIC** LAB doesn't roll OG Synth's extras either: they
-  stay as in A. SELECT goes between its two pages (1/2 and 2/2 in the corner):
+  stay as in A. SELECT goes between its two pages (1/2 and 2/2 in the corner; drum engines have a third, SOUNDS):
   - **LAB page**: K1 **AMOUNT** (how far the parameters move, 0-100; 30 to begin with), K2 **SHARE** (how many of them change, in %;
     50), K3 **PRESET B** (another preset of the same engine to blend in; it starts as A), K4 **MIX** (how much of B goes into a roll;
     0; at 100 the free parameters start from B).
   - **LOCKS** (SELECT): K1 **TYPES** (every list: ALGO, waves, tables, filter types, modes), K2 **LEVELS** (names with LEVEL or VOL),
     K3 **PITCH** (names with TUNE, FINE, COARSE, RATIO, DETUNE, FREQ, OCT, SEMI, PITCH or TRANSPOSE), K4 **RES**. **LOCK** = they stay
     as in A (MIX doesn't move them either); **FREE** = they roll. To begin with TYPES and PITCH are locked, LEVELS and RES free.
+  - **SOUNDS** (3.1.1, drum engines only, page 3/3): which drum sounds roll — e.g. keep your kick and roll only the snare. **Press a
+    key** to switch its sound between **FREE** (rolls, key lit) and **LOCK** (stays as in A, key dimmed); the key still plays. On MORPH
+    and DUAL the upper keys (UPPER) switch the same 8 sounds. K1 **SOUNDS**: right = ALL, left = NONE; K2 **KIT** (what the whole kit
+    shares: TUNE, DRIVE, ACCENT, DECAY, the resonator, modes): LOCK / FREE. Every time you open LAB all sounds and the kit are FREE
+    (a roll changes the whole kit, as before). Everything locked: SEL says **ALL LOCKED**.
 - **SysEx from other gear and apps** (2.1.2; Dexed, KQ Dixie, a DX7, a CZ, over USB or into the **TRS MIDI IN**): a single DX7
   voice plays at once in FM6 **with its name** (HOME, SAVE suggests it; until another FM6 preset replaces that sound or you save it
   — after a power-off the sound stays, the name doesn't, so save it), a CZ tone plays at once in PHASE (CZ data has no names: INIT).
@@ -404,15 +409,24 @@ arpeggiator's settings (chapter 7).
 - **Glide edit** (note card > GLIDE, SEL; on drums this row is FLAM ON / OFF): the note bends to other pitches. SELECT = step along the
   note, **K1 = the note sounding at the cursor** (left = up), K2 = target pitch of the glide at the cursor (no glide there: a new one;
   on the note's **first step: the start pitch only**), **SEL + K2 on the first step = the whole note with its glides** (elsewhere ZOOM H),
-  K3 = glide time (stops at the next glide; SEL + K3 by tick), K4 = Q (curve), SEL + K4 = undo. SEL = glide card: **MOVE** (SELECT moves
-  the glide by GRID, SEL + SELECT by one tick, HOME back), DELETE, CLEAR GLIDES. HOME = back to the notes. On a MONO sound only one of
+  K3 = glide time by GRID (stops at the next glide), **SEL + K3 = MOVE** (3.1.1): the glide at the cursor moves by GRID (off the grid
+  it keeps its offset) and the cursor follows, as K3 moves notes; with GRID NONE both go by one tick (faster when you turn fast), the
+  cursor frame turns orange the same as in NOTES. Held SEL shows the K3 chip as MOVE with the ticks off the grid. K4 = Q (curve), SEL + K4
+  = undo. SEL = glide card: DELETE, CLEAR GLIDES, VIBRATO (up to 3.1.0 also MOVE, a mode moved by SELECT). HOME = back to the notes. On
+  a MONO sound only one of
   overlapping notes plays (message MONO SOUND). Patterns from 1.7.1 with the old GLIDE ON load as glides.
   While PLAY runs, glide changes are heard at once (also on a note that is already sounding).
+  **SEL + SELECT = select** (3.1.1): a range of steps inside the edited note, like selecting notes; the header shows **GLIDE SEL 2/3**
+  (selected / all). K2, K3 and K4 then change **every selected glide** by the same amount (each within its own limits), and the glide
+  card says **2 GLIDES**: SEL + K3 moves them together (an unselected glide in the way stops them), DELETE removes them all. SELECT
+  without SEL drops the selection, so does K1 to another note.
 - **VIBRATO on a note** (3.0; glide edit, SEL = glide card > **VIBRATO**): the knobs switch to the note's vibrato. Vibrato points
   work like glides: SELECT = step, K1 = the note at the cursor, **K2 = depth** (0-200 cents; on a step without a point turning it
-  adds one, up to 16 per note), **K3 = how long it takes to reach that depth**, **K4 = shape** (SINE, TRI, SHARP). SEL = point card:
-  **RATE** (1/1 ... 1/32 in tempo, then 0.5-20 Hz), MOVE, DELETE, CLEAR VIBRATO, GLIDE (back to the glides). After the last point the
-  vibrato goes on to the end of the note, release included. UNDO / REDO work. Every engine with GLIDE plays it (not the drums);
+  adds one, up to 16 per note), **K3 = how long it takes to reach that depth** (by GRID, GRID NONE by tick), **SEL + K3 = MOVE**
+  the point (3.1.1, like a glide), **K4 = shape** (SINE, TRI, SHARP). SEL = point card:
+  **RATE** (1/1 ... 1/32 in tempo, then 0.5-20 Hz), DELETE, CLEAR VIBRATO, GLIDE (back to the glides). After the last point the
+  vibrato goes on to the end of the note, release included. **SEL + SELECT selects points** like glides (3.1.1): K2 depth, K3 time,
+  SEL + K3 move, K4 shape and the point card (RATE, DELETE) work on all selected points. UNDO / REDO work. Every engine with GLIDE plays it (not the drums);
   MIDI OUT BEND / MPE sends it as pitch bend. Before the first point the note sounds exactly as without vibrato.
 - **AUTO** (SEQ page after NOTES): two automation lanes per pattern, **AUTO 1 / AUTO 2**, each moves one parameter of a track's
   sound while the pattern plays. It works like glide edit: SELECT = step, **K1 = lane**, **K2 = value** at the cursor (no point there:

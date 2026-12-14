@@ -455,10 +455,14 @@ static struct {
     uint8_t sqt_src;                     /* (1.6.0, P62) COPY PATTERN / TRACK FROM: wzór, z którego (gałka) */
     int16_t sq_note;                     /* NOTES: podświetlona nuta (jedna, jak w Melodee), -1 pusty krok */
     int16_t gp_par;                      /* (glide) edycja skoków: nuta (rodzic) */
-    uint8_t gp_on;                       /* (glide) NOTES: edycja skoków nuty gp_par (karta nuty > GLIDE); (1.8.0, pkt 8) 2: tryb MOVE skoku */
+    uint8_t gp_on;                       /* (glide) NOTES: edycja skoków nuty gp_par (karta nuty > GLIDE); (1.8.0-3.1.0: 2 = tryb MOVE skoku;
+                                          * (3.1.1) usunięty, przesuwa SEL + K3) */
     uint8_t gp_vib;                      /* (2.3, C5) edycja GLIDE: gałki na wibrato nuty (karta skoku > VIBRATO) */
     uint8_t sq_rng;                      /* NOTES: zaznaczony zakres (SEL + SELECT, jak w FL): edycja i karta na wszystkich */
-    uint16_t gp_mv;                      /* (1.8.0, pkt 8) tryb MOVE skoku: jego miejsce (bajty wyrównania) */
+    uint8_t gp_rng;                      /* (3.1.1) edycja GLIDE / VIBRATO: zaznaczenie SEL + SELECT (gp_rlo..gp_rhi): 0 brak, 1 kursor na
+                                          * prawym końcu, 2 na lewym (bajt wyrównania) */
+    uint16_t gp_mv;                      /* (3.1.1) skok / punkt przesuwany SEL + K3 (ten sam, póki w komórce kursora); bajty wyrównania */
+    uint16_t gp_rlo, gp_rhi;             /* (3.1.1) zaznaczony odcinek nuty (ticki, koniec bez niego): skoki / punkty ze startem w nim */
     uint32_t sq_ra, sq_re;               /* zakres: komórka startu i końca (tick w gridzie, w obie strony) */
     uint8_t play_hold;                   /* PLAY w NOTES: krótko = od kursora, trzymany = od początku */
     uint8_t rec_hold;                    /* (v0.92) REC: krótko = nagrywanie, trzymany = strona RECORD */
@@ -688,6 +692,9 @@ OGS_UI static void input(void)
                 continue;
             }
         }
+        if (ui.page == V_LAB && lab.pg == 2u && (kdn & bit) && !ui.sel_hold)   /* (3.1.1) LAB > SOUNDS: klawisz = dźwięk FREE / LOCK,
+                                                  * gra dalej */
+            lab_key(note);
         if (eaten & bit) {
             if (!(keys & bit))
                 eaten &= ~bit;
@@ -932,14 +939,14 @@ OGS_UI static void input(void)
                     rk_view();
                 } else if (ap_mvl()) {       /* (1.8.0) AUTO, tryb MOVE: SELECT o GRID, SEL + SELECT o krok */
                     ap_move(e);
-                } else if (gp_live()) {      /* (glide) edycja skoków: kursor po nucie (SEL + SELECT: nic); (1.8.0, pkt 8) tryb MOVE
-                                              * skoku: SELECT o GRID, SEL + SELECT o tick */
+                } else if (gp_live()) {      /* (glide) edycja skoków: kursor po nucie; (3.1.1) SEL + SELECT: zaznaczenie (było: nic);
+                                              * (3.1.1) tryb MOVE skoku (SELECT o GRID, SEL + SELECT o tick) usunięty: SEL + K3 */
                     if (ui.sel_hold)
                         ui.sel_used = 1;
-                    if (ui.gp_on == 2)
-                        gp_move(e, ui.sel_hold);
-                    else if (!ui.sel_hold)
+                    if (!ui.sel_hold)
                         gp_cursor(e);
+                    else
+                        gp_range(e);
                 } else if (sq_roll() && ui.sel_hold)
                     sq_range(e);
                 else if (sq_roll())
@@ -975,7 +982,7 @@ OGS_UI static void input(void)
                 continue;
             }
             if (ui.page == V_LAB) {          /* (2.1.2) LAB: strony LAB / LOCKS / (FM6) DX7 */
-                lab.pg = (uint8_t)step1((int32_t)lab.pg, e, 1);
+                lab.pg = (uint8_t)step1((int32_t)lab.pg, e, lab_ns() ? 2 : 1);   /* (3.1.1) perkusja: też SOUNDS */
                 knob_off();
                 ui_redraw();
                 continue;
@@ -1236,6 +1243,10 @@ OGS_UI static void input(void)
             kb |= rk_keys(rk_led_note & rk_led_play);
             kmid = rk_keys(rk_led_note & ~rk_led_play);
             kd = rk_keys(rk_led_play & ~rk_led_note) | label_pages();   /* (v1.3.1) klawisze stron perkusji: przygaszone */
+        }
+        if (ui.page == V_LAB && lab.pg == 2u) {  /* (3.1.1) LAB > SOUNDS: dźwięki losowane pełnym, zostające przygaszone */
+            kb |= rk_keys(lab_rows());
+            kd = rk_keys(~lab_rows() & 0xFFFFu);
         }
         if (ui.page == V_SEQ && ui.sq_pg == SQ_NOTES) {   /* (v0.90) NOTES: nuty kroku pod kursorem */
             sq_leds();
