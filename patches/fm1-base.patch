@@ -12,10 +12,10 @@ index 1e1dd34..6a540ba 100644
  | Backup and restore of the app's saved objects over USB, all or nothing (web/backup, `tools/fm1_backup.py`) | `backup = true` | app.h: `APP_BACKUP_OBJS`, `APP_BACKUP_MAGIC`, `APP_BACKUP_VERSION`, `APP_BACKUP_WHAT`; `app_backup_playing`, `_flush`, `_hold`, `_restored` |
  | The app's own commands over USB, in the update's framing, data pulled from the host | `#define APP_USB_CMD` in app.h | `app_usb_cmd`; `plat_host_read`, `plat_host_patience` |
 diff --git a/device/app.ld b/device/app.ld
-index 26a98b4..2d92bea 100644
+index 26a98b4..0c428eb 100644
 --- a/device/app.ld
 +++ b/device/app.ld
-@@ -3,43 +3,84 @@
+@@ -3,43 +3,95 @@
   * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
  /* Felucca memory map.
   * Code + constants execute in place from XIP (app.bin offset 0 = 0x02000120).
@@ -45,7 +45,7 @@ index 26a98b4..2d92bea 100644
 +    POOL   (rw)  : ORIGIN = 0x01C21000, LENGTH = 0x53000  /* (OGS 2.2.0) was 0x01C20000, 0x54000: up to _guard0 as before */
      NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
 +    /* (OGS 2.3, miejsce M4) the islands of an app's store (fm1.toml resources; flash 0xC1000, 0xC5000, 0xCF000, 0xD3000,
-+     * 0xD7000, (opcja 1) 0x9D000, 0xDD000, (OGS 3.0.1) 0x98000, 8 KiB each: the update loader's LDR_ISL, tools/fm1pkg_make.py ISL_AT) as the CPU reads them, through the
++     * 0xD7000, (opcja 1) 0x9D000, 0xDD000, (OGS 3.0.1) 0x98000, (OGS 3.2.0) 0xF9000, 0xBE000, 0xBC000, 0xBA000 and 0xC9000, 8 KiB each: the update loader's LDR_ISL, tools/fm1pkg_make.py ISL_AT) as the CPU reads them, through the
 +     * unencrypted XIP window (bsp chip/fm1_xip.h: 0x02000000 + offset - 0x4000). Code and constants an app's build sends
 +     * there by section name (.isleK.*: an ir_pass); tools/build.py cuts them out of the link into the islands' pack */
 +    ISLE0  (rx)  : ORIGIN = 0x020BD000, LENGTH = 0x2000
@@ -56,6 +56,12 @@ index 26a98b4..2d92bea 100644
 +    ISLE5  (rx)  : ORIGIN = 0x02099000, LENGTH = 0x2000
 +    ISLE6  (rx)  : ORIGIN = 0x020D9000, LENGTH = 0x2000
 +    ISLE7  (rx)  : ORIGIN = 0x02094000, LENGTH = 0x2000
++    ISLE8  (rx)  : ORIGIN = 0x020F5000, LENGTH = 0x2000   /* (OGS 3.2.0) flash 0xF9000: the XDATA1 window (plat.h), plain */
++    ISLE9  (rx)  : ORIGIN = 0x020BA000, LENGTH = 0x2000   /* (OGS 3.2.0) flash 0xBE000: the end of OG Synth's USER WAVE place 3 */
++    ISLE10 (rx)  : ORIGIN = 0x020B8000, LENGTH = 0x2000   /* (OGS 3.2.0) flash 0xBC000: before island 9, the same place */
++    ISLE11 (rx)  : ORIGIN = 0x020B6000, LENGTH = 0x2000   /* (OGS 3.2.0) flash 0xBA000: before island 10, the same place */
++    ISLE12 (rx)  : ORIGIN = 0x020C5000, LENGTH = 0x2000   /* (OGS 3.2.0, DRAW 16) flash 0xC9000: the B copy of OBJ_FXX's pair
++                                                         * and the A copy of OBJ_FXP2's, two of the store's spares till now */
  }
  SECTIONS
  {
@@ -69,6 +75,11 @@ index 26a98b4..2d92bea 100644
 +    .isle5 : { _isle5_start = .; *(.isle5.*) _isle5_end = .; } > ISLE5
 +    .isle6 : { _isle6_start = .; *(.isle6.*) _isle6_end = .; } > ISLE6
 +    .isle7 : { _isle7_start = .; *(.isle7.*) _isle7_end = .; } > ISLE7
++    .isle8 : { _isle8_start = .; *(.isle8.*) _isle8_end = .; } > ISLE8
++    .isle9 : { _isle9_start = .; *(.isle9.*) _isle9_end = .; } > ISLE9
++    .isle10 : { _isle10_start = .; *(.isle10.*) _isle10_end = .; } > ISLE10
++    .isle11 : { _isle11_start = .; *(.isle11.*) _isle11_end = .; } > ISLE11
++    .isle12 : { _isle12_start = .; *(.isle12.*) _isle12_end = .; } > ISLE12
      /* JieLi's BT code and constants run from XIP, as in their SDK (sdk_ld_sfc.c); .volatile_ram_code
       * and the radio trim (*.rf_trim, CONFIG_RF_TRIM_CODE_AT_RAM in their demos) run from RAM: the trim
       * draws ~500 ms of high current, and fetching from the flash meanwhile corrupts what is read
@@ -2241,7 +2252,7 @@ index 0000000..cca6b4b
 +    return 0;
 +}
 diff --git a/device/storage.c b/device/storage.c
-index 151a650..29c270d 100644
+index 151a650..3f23cfb 100644
 --- a/device/storage.c
 +++ b/device/storage.c
 @@ -18,8 +18,9 @@
@@ -2489,7 +2500,7 @@ index 151a650..29c270d 100644
      if ((rc = st_erase(base)) != 0)
          return rc;
      for (off = 0; off < len; off += 256u) {
-@@ -153,19 +333,137 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
+@@ -153,19 +333,145 @@ static int st_save(uint32_t obj, const void *src, uint32_t len)
      }
      h.magic = ST_MAGIC;
      h.type = (uint16_t)obj;
@@ -2541,10 +2552,17 @@ index 151a650..29c270d 100644
 +    return cur > 0 ? st_put(obj, h.len, 0, st_top(obj) + 1u) : 0;
 +}
 +
++/* (OGS 3.2.0, island 12: two spares where there were four) the search for a free spare starts one further at each
++ * save, so the spares share the saves of the objects that have none of their own; from the last each time, the last
++ * spare took nearly all of them (a wear estimate on the store test's flash: 1.2 erases of it for each erase of the
++ * settings' pair, the busiest sectors until then; with the turn, below them again). What is saved where is as before:
++ * any free spare will do */
++static uint32_t st_rot;
++
 +/* the place the object's next save goes to, *seq the seq it gets. A plain pair: the copy that is not current. With
-+ * a home: away (or none yet) -> home; at home -> a free spare, the other half of its own pair first, then from the
-+ * last; none free: the object in one goes home first (one that is not in its own pair, if any). st_buf is used:
-+ * call before filling it. < 0: a flash error */
++ * a home: away (or none yet) -> home; at home -> a free spare, the other half of its own pair first, then the others,
++ * from a turning start (st_rot); none free: the object in one goes home first (one that is not in its own pair, if
++ * any). st_buf is used: call before filling it. < 0: a flash error */
 +static int st_next(uint32_t obj, uint32_t *seq)
 +{
 +    st_hdr_t h;
@@ -2558,10 +2576,11 @@ index 151a650..29c270d 100644
 +    for (k = 0; k < ST_NSPARE; k++)
 +        if (st_spare[k] == st_sector(obj, 1u))
 +            own = k;
++    st_rot++;
 +    for (;;) {
 +        int u, e = -1, away = 0;
 +        for (i = 0; i <= ST_NSPARE; i++) {
-+            k = i ? ST_NSPARE - i : own;
++            k = i ? (ST_NSPARE - i + st_rot) % ST_NSPARE : own;
 +            if (k >= ST_NSPARE || (i && k == own))
 +                continue;
 +            if ((u = st_spare_user(k)) < 0)
@@ -3584,7 +3603,7 @@ index 6ab96c2..e28e8ce 100644
      ok(run(["restore", path], dev, ask=lambda p: False) == 1 and dev.req is None,
         "not confirmed here: cancelled, nothing sent")
 diff --git a/tools/build.py b/tools/build.py
-index 9a8e9f2..c84126f 100755
+index 9a8e9f2..878da81 100755
 --- a/tools/build.py
 +++ b/tools/build.py
 @@ -18,6 +18,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
@@ -3756,7 +3775,7 @@ index 9a8e9f2..c84126f 100755
              if r.returncode:
                  sys.stderr.write(r.stderr)
                  raise SystemExit(f"build: {ir} failed")
-+            ISLE_FNS.extend((int(m[1]), m[2], m[3]) for m in re.finditer(r"^ISLEFN (\d) (\S+) (\S+)", r.stdout, re.M))
++            ISLE_FNS.extend((int(m[1]), m[2], m[3]) for m in re.finditer(r"^ISLEFN (\d+) (\S+) (\S+)", r.stdout, re.M))
          ir_pass(OUT / "unity.ll", OUT / "unity.pass.ll")
          for f, o in o2_units:
              ir_pass(o.with_suffix(".ll"), o.with_suffix(".pass.ll"), str(f.relative_to(APP)))
@@ -3878,7 +3897,7 @@ index 9a8e9f2..c84126f 100755
 +
 +
 +def isle_cut(elf, syms, symv):
-+    """(OGS 2.3, miejsce M4) the code and constants the link put in the islands (device/app.ld .isle0-.isle7: the
++    """(OGS 2.3, miejsce M4) the code and constants the link put in the islands (device/app.ld .isle0-.isle12: the
 +    sections .isleK.* that an app's ir_pass names, each function reported as "ISLEFN K UNIT NAME") -> ISLE_CODE, each
 +    island's bytes from its start (islands_layout puts the resources after them). Checked: the islands are where the
 +    loader writes them, each is as long as its symbols say, and a function the pass sent to an island is in it (or
@@ -3922,7 +3941,7 @@ index 9a8e9f2..c84126f 100755
 +            stems.add(cur)
 +        elif m[1][6] == "F":
 +            where.setdefault((cur if m[1][0] == "l" else None, m[4]), set()).add(m[2])
-+            k = re.fullmatch(r"\.isle(\d)", m[2])
++            k = re.fullmatch(r"\.isle(\d+)", m[2])   # (OGS 3.2.0) islands 10 and 11: two digits
 +            if k:
 +                fsize[int(k[1])] += int(m[3], 16)
 +    lost, blind = set(), set()
@@ -4435,7 +4454,7 @@ index eb69903..f21dc2a 100755
  # seconds; the tests shorten them
  DELAY = {"open": 0.3, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,
 diff --git a/tools/fm1pkg_make.py b/tools/fm1pkg_make.py
-index a47fa2b..4c5dd47 100755
+index a47fa2b..7bdee3c 100755
 --- a/tools/fm1pkg_make.py
 +++ b/tools/fm1pkg_make.py
 @@ -11,11 +11,23 @@
@@ -4463,7 +4482,7 @@ index a47fa2b..4c5dd47 100755
  """
  import argparse
  import os
-@@ -30,6 +42,16 @@ KEY = 0x980F
+@@ -30,6 +42,20 @@ KEY = 0x980F
  FLASH_HDR = bytes.fromhex("20022f104cc900f00f001010a4ff4e5d0b41e0cd781dc856417fb367cf9f")
  UFW_CHIP = b"AC791N"
  SDK = None
@@ -4472,15 +4491,19 @@ index a47fa2b..4c5dd47 100755
 +RES_AT = 0x14                                        # the entry's byte with the region's flash address (LDR_RES_AT)
 +XRES_WINDOWS = ((0xE5000, 0xE7000),)                 # where the loader lets one be (LDR_X1_LO, LDR_X1_HI)
 +ISL_TYPE = 103                                       # (OGS 2.3) the islands' pack (ldr_core.c LDR_ISL_TYPE)
-+ISL_N = 8                                            # the loader's islands (LDR_ISL_N), ISL_SIZE each
++ISL_N = 13                                           # the loader's islands (LDR_ISL_N), ISL_SIZE each
 +ISL_SIZE = 0x2000
-+ISL_AT = (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000, 0x9D000, 0xDD000, 0x98000)   # where the loader writes them (ldr_core.c
-+                                                     # LDR_ISL; device/app.ld ISLE0-7; (OGS 2.3, miejsce: opcja 1) 5 and 6 added;
-+                                                     # (OGS 3.1.0, USB AUDIO) 7: the halves of OBJ_MTX's and OBJ_MAC's pairs)
++ISL_AT = (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000, 0x9D000, 0xDD000, 0x98000, 0xF9000, 0xBE000,
++          0xBC000, 0xBA000, 0xC9000)                 # where the loader writes them (ldr_core.c LDR_ISL; device/app.ld ISLE0-12;
++                                                     # (OGS 2.3, miejsce: opcja 1) 5 and 6 added; (OGS 3.1.0, USB AUDIO) 7: the
++                                                     # halves of OBJ_MTX's and OBJ_MAC's pairs; (OGS 3.2.0) 8: the halves of
++                                                     # OBJ_SET2's and OBJ_XTRA's, in the XDATA1 window; 9, 10 and 11: the last 24 KiB
++                                                     # of OG Synth's USER WAVE place 3, no object's; (DRAW 16) 12: the halves
++                                                     # of OBJ_FXX's and OBJ_FXP2's pairs, two of the store's four spares)
  
  
  def _crc_table():
-@@ -147,13 +169,54 @@ def flash_image(app, key):
+@@ -147,13 +173,54 @@ def flash_image(app, key):
      return bytes(f)
  
  
@@ -4538,7 +4561,7 @@ index a47fa2b..4c5dd47 100755
          e[0x40:0x40 + len(name)] = name.encode()
          ents.append((e, off, d))
          off += len(d)
-@@ -195,10 +258,18 @@ def main():
+@@ -195,10 +262,18 @@ def main():
      ap.add_argument("--product", default="FM-1_900")
      ap.add_argument("--key", type=lambda s: int(s, 0), default=KEY)
      ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")

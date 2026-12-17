@@ -104,6 +104,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     dk_epk = 0.0f;
     sq_block_start(e);                       /* SEQ / ARP: start, stop, tempo */
     ogs_fx_bpm = ctl.bpm;                    /* (v0.43) STUTTER: tempo i pozycja SEQ (-1: stoi) */
+    ogs_fx_dlv = 0;                          /* (3.2.0) TIME DELAY z modulacją: tylko SOLO WAVE z planem (fxm_plan) */
     ogs_fx_bend_semi = eng_bend(e);
     {                                        /* (v0.46) SYNC efektów: dodatki presetu, który gra */
         const uint8_t *x = xt_play();
@@ -228,9 +229,20 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             if (mt_ft >= 0)
                 ogs_fx_track_meter(fx_mview ? MT_M : (uint32_t)mt_ft);   /* (v0.83) GR meter strony FX: wybrana ścieżka; (2.0) MASTER */
         } else {
-            ogs_fx_cx = fx_cxplay();             /* (2.1.0) kopie: ich gałki ponad 8 i SYNC */
+            ogs_fxm_t fp;                        /* (3.2.0) LFO / ENV WAVE -> efekty: plan bloku i widok łańcucha z nim */
+            const fx_slot_t *ch = fx_play();
+            const uint8_t *xx = fx_xplay(), *const cx = fx_cxplay();
+            ogs_fx_cx = cx;                      /* (2.1.0) kopie: ich gałki ponad 8 i SYNC */
             ogs_fx_csync = fx_csplay();
-            ogs_fx_render(fx_play(), fx_xplay(), bl, br, c);   /* efekty globalne za silnikiem; (v0.74) bez PERFORM */
+            if (fxm_solo(&fp)) {
+                ogs_fx_mview(&fp, ch, xx, cx, -1);
+                ch = fp.s;
+                xx = fp.x;
+                if (cx)
+                    ogs_fx_cx = fp.c;
+            }
+            ogs_fx_render(ch, xx, bl, br, c);   /* efekty globalne za silnikiem; (v0.74) bez PERFORM */
+            ogs_fx_cx = cx;                      /* (3.2.0) (widok był na stosie) */
         }
         if (OUT_NEW)                         /* (1.7.1, użytkownik 2026-11-10: „chcę mieć jak najczystsze brzmienie naszych silników”)
                                               * wszystkie silniki, SOLO i MULTI (za MASTER): limiter -2 dB z wyprzedzeniem, za nim

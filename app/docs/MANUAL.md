@@ -64,7 +64,7 @@ engine has full parameter pages, its own INIT sound, factory presets (all but SA
 | **SAVE** | lit when the sound has changed; saves as a new USER preset or overwrites; **on SEQ pages: the pattern** (chapter 7); **SEL held + SAVE = LAB** (variations of the sound, chapter 5) |
 | **FX** | effects chain (right on press); in MULTI it starts with MASTER and the reverb / delay sends, and FX held = PERFORM (chapter 6) |
 | **GLO** | global settings; a second GLO returns to where you came from |
-| **OCT- / OCT+** | octave -3..+3; on a drum engine it is **DRUM TUNE** in semitones (the keys stay where they are), kept apart from the keyboard octave: OCT on a synth never retunes the drums |
+| **OCT- / OCT+** | octave -3..+3; on a drum engine it is **DRUM TUNE** in semitones, -12..+12 from 3.2.0 (the keys stay where they are), kept apart from the keyboard octave: OCT on a synth never retunes the drums |
 
 - Hints appear at the bottom of the screen (GLO > SYSTEM > HINTS). With HINTS off the pages use that space (in MULTI the
   mixer row moves down into it, on the ARP page the steps sit in the middle). Holding SEL shows what the keys do.
@@ -119,10 +119,40 @@ heavy sounds), and a busy processor takes held notes away only as a last resort 
   **AMP ENV** (first ENV page): one envelope for the whole sound, -100..100, moves all carrier envelopes at once.
   **GLO > PLAY > FM ENGINE: CLASSIC** (2.1.2) turns FM6 into plain six-operator FM, without these extras (chapter 9).
 - **PHASE**: phase distortion, 8-segment envelopes, CZ sound import (.syx).
-- **WAVE**: modern wavetable: 2 oscillators, each with a WARP (30 modes) and a WARP 2 (21 modes): SYNC WIN, ASYM +, ASYM -, FLIP,
-  QUANTIZE and REMAP in both, FM / RING / AM from the SUB or the NOISE in WARP. Sub, noise, unison, 2 filters, 4 envelopes with
+- **WAVE**: modern wavetable: 2 oscillators, each with a WARP (30 modes) and a WARP 2 (30 modes): SYNC WIN, ASYM +, ASYM -, FLIP,
+  QUANTIZE and REMAP in both, FM / RING / AM from the SUB or the NOISE in WARP; in WARP 2 (3.2.0) also FM / RING / AM from the other
+  oscillator, the SUB or the NOISE, stacked on top of WARP. **COARSE** (3.2.0, EDIT on the WARP 2 page = MORE: K1 A COARSE, K3 B COARSE)
+  retunes an oscillator smoothly in 1-cent steps (10 when you turn fast) up to ±36.5 semitones; it sets SEMI and FINE, and the MOD
+  target A / B PITCH modulates it. Sub, noise, unison, 2 filters, 4 envelopes with
   curves and HOLD, 4 LFOs, DRAW (LFO 2-4 can each have their own: OWN DRAW), 16-slot matrix (chapter 4). When the processor is
   really full, a big unison sound with heavy POSITION or WARP modulation thins its unison a little instead of crackling.
+  New in 3.2.0, all under MORE (EDIT on the page; the defaults sound as before): **VOLUME** of the whole WAVE sound (MIXER, K1:
+  70 = as before, 100 = +9.3 dB, 0 = silent); **PAN A / B / SUB / NOISE** (OSC LEVEL, K1-K4: hard to one side = +4.4 dB there and
+  silence on the other); **VAR** (FILTER K3, only for the filter types that use it; on LP 12 / 18 / 24, HP 12 / 18 / 24, BAND, BAND 24, PEAK,
+  PEAK 24 and MG LP it sets how much the RESONANCE turns the sound down: 0 = fully, as before, 100 = not at all, louder at high RES) and **MIX** (FILTER K4: 100 = filtered, 0 =
+  as with TYPE OFF); **ORDER** (FILTER 2 K2: 1 > 2 as before, or 2 > 1 = FILTER 2 first; with PARALLEL 100 both are the same);
+  **SMOOTH** and **DELAY** of every LFO (LFO 1-4, K2 and K3: SMOOTH rounds the LFO with a time that doesn't follow its RATE;
+  DELAY holds the LFO after the note starts, then it starts from its start phase and RISE begins); **POINTS** (LFO 1-4, K4: 8..16
+  points of the DRAW shape, one value for the whole sound: DRAW and every OWN DRAW). Above 8 the pages DRAW 9-12 and DRAW 13-16
+  appear after DRAW 5-8 (with OWN DRAW also L2-L4 DRAW 9-12 / 13-16). Turning POINTS up adds a point in the middle of the longest
+  segment, so the shape stays the same; turning it down removes the point that matters least. **FILTER DRIVE** (FILTER K1) now
+  goes up to +24 dB (it was +14 dB): the screen still reads 0-100, the old maximum is now 79 and sounds the same. The SUB has 6 shapes (SINE,
+  ROUND, TRI, SAW, SQUARE, PULSE in knob order) and OCTAVE -4..+4. Presets with the new knobs keep the same size and sound
+  different on firmware older than 3.2.0.
+  **New FILTER 1 types** (3.2.0). Next to their relatives in the TYPE list: **LP 6 / HP 6** (a gentle 6 dB slope, no resonance),
+  **LP 18 / HP 18**, **BAND 24**, **NOTCH 24**, **PEAK 24** (steeper BAND / NOTCH / PEAK) and **MG LP 6 / 12 / 18 / 24** (a ladder
+  low-pass: more RESONANCE thins the bass, VAR brings it back). After DIRTY LP (OFF is now the last type): LOW EQ 6 / 12, BAND EQ 12, HIGH EQ 6 / 12 (VAR = cut below 50,
+  boost above), RING MOD, RING MOD 2, S&H, S&H -, FRENCH LP, GERMAN LP, ADD BASS, BAND REJ, FORMANT 1-3 (VAR = the vowel),
+  SCREAM LP / BP, D.COMB1 LP / BP and D.COMB2 LP / BP (a comb that distorts, then a filter; VAR = the comb's pitch), and three
+  with memory: **COMBS**, **ALLPASSES** and **REVERB** (CUTOFF sets the length of their delay lines: lower = longer; VAR = damping,
+  higher is darker). At a
+  low CUTOFF these three run as **one shared filter** for all voices (full-length lines), at a high CUTOFF every voice has its
+  own; when the processor is full they share too. The shared filter rests while nothing plays. The filter types you already had sound as
+  before. **NOISE** (3.2.0) has 8 new types, 27 in all: **HUM** (50 Hz mains hum; RATE = more buzz), **VIOLET** (+12 dB per
+  octave, brighter than BLUE), **GREY** (equally loud to the ear at every pitch), **8-BIT** (an old console's noise register:
+  it plays the pitch of the note at RATE 70, RATE moves it), **ATTACK** (a burst at the start of every note; RATE = its length)
+  **SHUSH** (a soft "sh"; RATE = breath), **AC HUM** (hiss with a 60 Hz mains hum; RATE = how much hum) and **CHIMES** (wind
+  chimes; RATE = how often they ring). COLOR shapes them all; the older types sound exactly as before.
 - **VECTOR** (3.0): vector synthesis. Four oscillators (A, B, C, D) sit on the corners of a diamond and X / Y (K1 / K2 on the VECTOR
   page) blend them; the **vector envelope** walks through 4 points (POINTS 1-2, 3-4: X and Y of each, TIME between them, ENV RATE
   for all) and loops (LOOP OFF / LOOP / BACK); LFO > X / Y and the matrix move them too. Each oscillator: TABLE (every WAVE
@@ -146,8 +176,9 @@ heavy sounds), and a busy processor takes held notes away only as a last resort 
     first sound and stops when it's full, or with SEL on the REC page; it's taken after the output limiter, without the metronome.
     RATE (K1 on REC) = 44.1 / 22 / 11 kHz: about half a second, one or two seconds. A new recording switches SAMPLE to REC; C4
     plays it as it was, at the same level (3.0; recordings stored with older versions also play about 7 dB louder now).
-  - The recording stays until power-off. **STORE** (after REC): TO SAMPLE = USER 1-3, SEL saves it there for good (named REC);
-    CLEAR throws it away. From arming until CLEAR, the recording borrows memory from the effects: with the longest chains the last
+  - The recording stays until power-off. **STORE** (after REC): TO SAMPLE = USER 1-3, SEL saves it there for good (named REC;
+    from 3.2.0 a full recording fits from USER 1 — USER 2 takes up to 0.46 s at 44.1 kHz, USER 3 0.09 s, a longer one says TOO
+    LONG / FAILED); CLEAR throws it away. From arming until CLEAR, the recording borrows memory from the effects: with the longest chains the last
     effect that no longer fits shows NO MEMORY (2.2.0).
 
 **DRUM**: white keys = the sounds of the kit
@@ -198,10 +229,21 @@ arpeggiator's settings (chapter 7).
   (their resonance has its own: RES ENV / RES LFO, chapter 3).
 - **WAVE** has 16 connections (MOD 1-16: SOURCE, DEST, AMOUNT, VIA). In the MORE of a MOD page K2 = the **CURVE** of that
   connection (-7..7: plus starts slowly, minus jumps in early, 0 = straight) and K1 = CHAOS RATE. Sources include **CHAOS 1 / 2**
-  (X and Y of two chaotic attractors); destinations include AMP TIME and ENV 2-4 TIME, UNI WIDTH, UNI BLEND, DRIVE MIX, DRV TONE,
-  F ENV AMT and F2 PARAL. **OWN DRAW** (SHAPE of LFO 2-4): that LFO draws its own 8 points (pages L2-L4 DRAW after DRAW 5-8,
+  (X and Y of two chaotic attractors) and (3.2) **ALT / ALT 2** (1, 0, 1, 0 … with every new note, also inside a chord; ALT 2
+  the other way round); destinations include AMP TIME and ENV 2-4 TIME, UNI WIDTH, UNI BLEND, DRIVE MIX, DRV TONE,
+  F ENV AMT and F2 PARAL. **OWN DRAW** (SHAPE of LFO 2-4): that LFO draws its own points (as many as POINTS; pages L2-L4 DRAW after the DRAW pages,
   SEL = STEP / CURVE for that drawing). On WAVE DRAW and L2-L4 DRAW (3.0) **MORE = Q** and **SEL held + knob = X** of a point
   (it was the other way round).
+- **LFO / ENV -> effects (WAVE, 3.2)**: **LFO or ENV held + F#4 / G#4 / A#4 / C#5** (the OP6, PITCH, GLOBAL and MONO keys) = the
+  effect targets of source 1-4 (LFO 1-4, or AMP ENV and ENV 2-4); the hint line shows `OP: MOD   F#4-C#5: FX`. It works like a
+  MOD page: the title shows the source and the effect (MOD  LFO 1 > FILTER), SELECT = target pages, K1-K4 = amount -100..100,
+  LFO / ENV or HOME closes it. The targets are the smooth knobs of every effect in the chain (switches such as TYPE, MODE or SYNC
+  are not), each effect from a new page. Amount 100 moves the knob over its whole range around its setting; an envelope moves it
+  one way (plus up, minus down). Amount 0 removes the connection and the knob plays its setting again. Up to **8 connections** per
+  sound (then MOD FULL); a connection that would take the chain over the processor limit says CPU LIMIT. After the last note an
+  LFO stays where it was, an envelope goes back to the knob. Changing the effect in a slot removes its connections, moving
+  effects takes them along. The connections are saved with the sound (USER presets, OG SYNTH MANAGER, .ogsp files). In MULTI
+  every WAVE track has its own; REVERB and DELAY there are sends and are not modulated. NO FX = the chain is empty.
 
 ## 5. Presets and saving
 
@@ -258,10 +300,14 @@ arpeggiator's settings (chapter 7).
   too. The heart belongs to the preset: deleting a USER preset or a bank takes it off. Favourites are added in SOLO; MULTI shows
   the hearts. Without favourites everything works as before.
 - **OG SYNTH MANAGER** (the Studio page of ogsynth.cc, Chrome, Edge or Opera, over USB): DX7 sounds and banks (.syx) for FM6,
-  CZ sounds (.syx) for PHASE, deleting DX7 banks, WAVE tables (.wav, up to 63 frames) into USER 1-3 and the table editor, **samples
-  (.wav) for SAMPLE** into the same USER 1-3 (a longer sample takes the next slots too: from USER 1 about 1.1 s at 44.1 kHz, down to
-  11 kHz for about 4.4 s; made mono, trimmed and normalised, root note and loop from the file or found for you), **classic .fxp synth
-  presets translated into WAVE** (one or a whole folder, with a list of what was approximated), the **preset editor** (every
+  CZ sounds (.syx) for PHASE, deleting DX7 banks, WAVE tables (.wav, up to 63 frames; from 3.2.0 USER 3 up to 15) into USER 1-3
+  and the table editor, **samples (.wav) for SAMPLE** into the same USER 1-3 (a longer sample takes the next slots too: from USER 1
+  about 0.83 s at 44.1 kHz (1.1 s before 3.2.0), down to 11 kHz for about 3.3 s; from USER 3 about 0.09 s; made mono, trimmed and
+  normalised, root note and loop from the file or found for you; an older sample that reached the end of USER 3 loses its last
+  part, at most 0.28 s, and fades out there without a click), **classic .fxp synth presets translated into WAVE** (one or a whole
+  folder, with a list of what was approximated; from 3.2.0 onto the new WAVE knobs and filter types, and a sample's name picks
+  a matching new NOISE) and **back** (3.2.0: a WAVE sound from the preset editor saved as a classic .fxp preset, with its table
+  of 48 frames, LFOs and matrix), the **preset editor** (every
   parameter of every engine: play it in the browser or live on the FM-1, save it as a USER preset or as a file), the FM-1's
   original 128 sounds back into DX7 banks 1-4, and the preset pack (128 sounds; from 3.0 also 10 VECTOR and 3 88BASS sounds at the end
   of the list, which need OG Synth 3.0). From 2.1.0 the pack and the editor keep effect

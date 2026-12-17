@@ -1,5 +1,12 @@
 # Changelog
 
+## v3.2.0 — 2026-12-17
+Źródła MPL OG Synth 3.2.0 „Big WAVE”: WAVE z 36 nowymi typami filtra i 8 nowymi szumami, WARP 2 na próbkę, COARSE A / B, nowe
+gałki pod MORE, LFO / ENV -> gałki efektów, DRAW do 16 punktów, FILTER DRIVE do +24 dB, DRUM TUNE ±12, Manager .fxp w obie strony
+— zmiany głównie w części własnej, której tu nie ma; tu app.c (render: LFO / ENV -> efekty w SOLO), app.h (numer wersji, wyspy
+9-12 i sektory zapasowe), app/web/backup.html, app/docs/MANUAL.md i łatki fm1-base / felucca-bsp (loader: wyspy 9-12, dom FXP2,
+obrót sektorów zapasowych). Pliki = tag v3.2.0 OG-Synth (app.c: komentarze bez nazw gałęzi, jak od 2.2.0).
+
 ## v3.1.1 — 2026-12-14
 Źródła MPL OG Synth 3.1.1 „Glide select”: zaznaczenie skoków i punktów wibrato w edycji GLIDE (SEL + SELECT), K3 czasu siatką ALGO
 i SEL + K3 = MOVE jak w NOTES (bez trybu MOVE), LAB > SOUNDS dla perkusji (które dźwięki się losują) — zmiany głównie w części
