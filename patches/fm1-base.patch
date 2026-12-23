@@ -12,10 +12,10 @@ index 1e1dd34..6a540ba 100644
  | Backup and restore of the app's saved objects over USB, all or nothing (web/backup, `tools/fm1_backup.py`) | `backup = true` | app.h: `APP_BACKUP_OBJS`, `APP_BACKUP_MAGIC`, `APP_BACKUP_VERSION`, `APP_BACKUP_WHAT`; `app_backup_playing`, `_flush`, `_hold`, `_restored` |
  | The app's own commands over USB, in the update's framing, data pulled from the host | `#define APP_USB_CMD` in app.h | `app_usb_cmd`; `plat_host_read`, `plat_host_patience` |
 diff --git a/device/app.ld b/device/app.ld
-index 26a98b4..0c428eb 100644
+index 26a98b4..a81c45a 100644
 --- a/device/app.ld
 +++ b/device/app.ld
-@@ -3,43 +3,95 @@
+@@ -3,43 +3,98 @@
   * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
  /* Felucca memory map.
   * Code + constants execute in place from XIP (app.bin offset 0 = 0x02000120).
@@ -45,7 +45,7 @@ index 26a98b4..0c428eb 100644
 +    POOL   (rw)  : ORIGIN = 0x01C21000, LENGTH = 0x53000  /* (OGS 2.2.0) was 0x01C20000, 0x54000: up to _guard0 as before */
      NOINIT (rw)  : ORIGIN = 0x01C7C000, LENGTH = 0x3D50
 +    /* (OGS 2.3, miejsce M4) the islands of an app's store (fm1.toml resources; flash 0xC1000, 0xC5000, 0xCF000, 0xD3000,
-+     * 0xD7000, (opcja 1) 0x9D000, 0xDD000, (OGS 3.0.1) 0x98000, (OGS 3.2.0) 0xF9000, 0xBE000, 0xBC000, 0xBA000 and 0xC9000, 8 KiB each: the update loader's LDR_ISL, tools/fm1pkg_make.py ISL_AT) as the CPU reads them, through the
++     * 0xD7000, (opcja 1) 0x9D000, 0xDD000, (OGS 3.0.1) 0x98000, (OGS 3.2.0) 0xF9000, 0xBE000, 0xBC000, 0xBA000 and 0xC9000, (OGS 3.3.0) 0xB8000, 8 KiB each: the update loader's LDR_ISL, tools/fm1pkg_make.py ISL_AT) as the CPU reads them, through the
 +     * unencrypted XIP window (bsp chip/fm1_xip.h: 0x02000000 + offset - 0x4000). Code and constants an app's build sends
 +     * there by section name (.isleK.*: an ir_pass); tools/build.py cuts them out of the link into the islands' pack */
 +    ISLE0  (rx)  : ORIGIN = 0x020BD000, LENGTH = 0x2000
@@ -62,6 +62,8 @@ index 26a98b4..0c428eb 100644
 +    ISLE11 (rx)  : ORIGIN = 0x020B6000, LENGTH = 0x2000   /* (OGS 3.2.0) flash 0xBA000: before island 10, the same place */
 +    ISLE12 (rx)  : ORIGIN = 0x020C5000, LENGTH = 0x2000   /* (OGS 3.2.0, DRAW 16) flash 0xC9000: the B copy of OBJ_FXX's pair
 +                                                         * and the A copy of OBJ_FXP2's, two of the store's spares till now */
++    ISLE13 (rx)  : ORIGIN = 0x020B4000, LENGTH = 0x2000   /* (OGS 3.3.0) flash 0xB8000: before island 11, the rest of OG Synth's
++                                                         * USER WAVE place 3 (the place is gone) */
  }
  SECTIONS
  {
@@ -80,6 +82,7 @@ index 26a98b4..0c428eb 100644
 +    .isle10 : { _isle10_start = .; *(.isle10.*) _isle10_end = .; } > ISLE10
 +    .isle11 : { _isle11_start = .; *(.isle11.*) _isle11_end = .; } > ISLE11
 +    .isle12 : { _isle12_start = .; *(.isle12.*) _isle12_end = .; } > ISLE12
++    .isle13 : { _isle13_start = .; *(.isle13.*) _isle13_end = .; } > ISLE13
      /* JieLi's BT code and constants run from XIP, as in their SDK (sdk_ld_sfc.c); .volatile_ram_code
       * and the radio trim (*.rf_trim, CONFIG_RF_TRIM_CODE_AT_RAM in their demos) run from RAM: the trim
       * draws ~500 ms of high current, and fetching from the flash meanwhile corrupts what is read
@@ -686,7 +689,7 @@ index b82c594..24c92f6 100644
      lcd_window(x, y, x + w - 1u, y + h - 1u);
      lcd_data(px, w * h * 2u);
 diff --git a/device/main_fm1.c b/device/main_fm1.c
-index dd7cde2..645a7d0 100644
+index dd7cde2..d3f7ca5 100644
 --- a/device/main_fm1.c
 +++ b/device/main_fm1.c
 @@ -6,13 +6,26 @@
@@ -850,7 +853,27 @@ index dd7cde2..645a7d0 100644
          in_tick = 1;
          app_tick();
          in_tick = 0;
-@@ -235,153 +293,106 @@ static void log_line_send(const char *t)
+@@ -206,7 +264,18 @@ static void hexs(char *b, uint32_t v)
+         b[i] = "0123456789ABCDEF"[(v >> (28u - 4u * i)) & 15u];
+     b[8] = 0;
+ }
+-#if FM1B_BLE
++#ifdef APP_SPLASH_STEP
++/* OGS (3.2.1): when the start's steps came, ms of TIMER4 from this firmware's start (the readout's "boot" lines): the screen
++ * on, the logo in the canvas, the app's files checked, the input up and the store tidied, the second core, the app loaded,
++ * the audio, USB and the input timer started, the logo at full, Bluetooth started (app_ui_init next), USB configured by a
++ * host, the power-on light over */
++enum { BT_LCD, BT_LOGO, BT_RES, BT_TIDY, BT_CPU2, BT_APP, BT_AUDIO, BT_USB, BT_FULL, BT_UI, BT_CFG, BT_LIGHT, BT_N };
++static uint16_t boot_ms[BT_N];
++#define BOOT_AT(i) (boot_ms[i] = (uint16_t)(fm1_ticks() / (1000u * FM1_TICKS_PER_US)))
++#else
++#define BOOT_AT(i) ((void)0)
++#endif
++#if FM1B_BLE || defined(APP_SPLASH_STEP)
+ static char *log_dec(char *b, uint32_t v)            /* v in decimal at b; the end */
+ {
+     char t[10];
+@@ -235,153 +304,106 @@ static void log_line_send(const char *t)
      f[n++] = 0xF7;
      ota_wire_send(f, n);
  }
@@ -1078,7 +1101,7 @@ index dd7cde2..645a7d0 100644
          log_line_send(b);
      }
      for (k = (int)plat_ble_log_total() - 1; k >= 0; k--) {
-@@ -391,23 +402,10 @@ static int log_frame(const uint8_t *p, uint32_t n)
+@@ -391,23 +413,10 @@ static int log_frame(const uint8_t *p, uint32_t n)
      }
      {
          extern uint32_t lock_max, lock_from;
@@ -1106,7 +1129,26 @@ index dd7cde2..645a7d0 100644
          log_line_send(b);
          t5_gap_max = t5_late = t5_run_max = lock_max = 0;
      }
-@@ -705,28 +703,30 @@ static void fm1_fault(const fm1_crash_t *c)
+@@ -475,6 +484,18 @@ static int log_frame(const uint8_t *p, uint32_t n)
+         bj_gap_min = 0xFFFFu;
+         bj_gap_max = bj_gap_zero = bj_ticks = bj_rel_max = 0;
+     }
++#endif
++#ifdef APP_SPLASH_STEP
++    for (j = 0; j < BT_N; j += 6u) {                 /* (OGS 3.2.1) the start's steps (boot_ms), six a line */
++        uint32_t m;
++        q = log_cat(b, "boot ");
++        for (m = j; m < j + 6u && m < BT_N; m++) {
++            q = log_dec(q, boot_ms[m]);
++            *q++ = ' ';
++        }
++        *q = 0;
++        log_line_send(b);
++    }
+ #endif
+     log_line_send("end");
+     return 1;
+@@ -705,28 +726,30 @@ static void fm1_fault(const fm1_crash_t *c)
  #endif
      fm1_audio_stop();
      lcd_fill(0, 0, 240, 240, RGB(160, 0, 0));
@@ -1150,7 +1192,7 @@ index dd7cde2..645a7d0 100644
      fm1_delay_ms(20);
      usb_detach();
      fm1_delay_ms(30);
-@@ -743,28 +743,61 @@ static void safe_main(void)
+@@ -743,28 +766,61 @@ static void safe_main(void)
  {
      char b[24];
      uint32_t t0, play, rec;
@@ -1228,7 +1270,7 @@ index dd7cde2..645a7d0 100644
      play = 1u << panel.btn[B_PLAY];
      rec = 1u << panel.btn[B_REC];
      t0 = fm1_ms;
-@@ -776,7 +809,7 @@ static void safe_main(void)
+@@ -776,7 +832,7 @@ static void safe_main(void)
          if ((fm1_in.buttons & play) && fm1_ms - t0 > 500u) {
              bootguard.failed = 0;                   /* try the app again, from scratch */
              bootguard.pending = 0;
@@ -1237,7 +1279,7 @@ index dd7cde2..645a7d0 100644
              usb_detach();
              fm1_delay_ms(30);
              fm1_reboot();
-@@ -790,6 +823,13 @@ static void safe_main(void)
+@@ -790,6 +846,13 @@ static void safe_main(void)
          ota_service();
          if (usb.ota_req) {
              usb.ota_req = 0;
@@ -1251,7 +1293,7 @@ index dd7cde2..645a7d0 100644
              if (flash_ok)
                  ota_session();                      /* an install commits and resets; else back here */
          }
-@@ -800,6 +840,31 @@ static void safe_main(void)
+@@ -800,6 +863,51 @@ static void safe_main(void)
      }
  }
  
@@ -1280,10 +1322,30 @@ index dd7cde2..645a7d0 100644
 +}
 +#endif
 +
++#ifdef APP_SPLASH_STEP
++/* OGS (3.2.1): the app's logo comes up out of black while the boot loads (app_splash_step(left): the ms left until app_ui_init,
++ * ~0u while loading, 0 = at full now); the pause before the app's screen is spent brightening it: BOOT_PAUSE ms (its user
++ * 2026-12-21: „chcę, żeby całość od włączenia trwała 4 s zamiast 6.3”; was fm1-fomni's 30 + 400, the 400 there for its splash:
++ * nothing waits on it, USB enumerates and Bluetooth starts as well with the app's loop running, as at any plug-in) */
++#define SPLASH_STEP(left) app_splash_step(left)
++#define BOOT_PAUSE 290u                         /* (the logo's rise and the light shorter alike: 0.74 of 430 + its loading) */
++static void boot_wait(uint32_t ms, uint32_t after)  /* ms of the pause, after: its ms still to come behind this part */
++{
++    const uint32_t t0 = fm1_ticks(), n = ms * 1000u * FM1_TICKS_PER_US;
++    uint32_t d;
++    while ((d = fm1_ticks() - t0) < n)
++        app_splash_step(after + ms - d / (1000u * FM1_TICKS_PER_US));
++}
++#else
++#define SPLASH_STEP(left) ((void)0)
++#define BOOT_PAUSE 430u
++#define boot_wait(ms, after) fm1_delay_ms(ms)
++#endif
++
  static void splash(void)                           /* the app's (APP_SPLASH), or its name and tagline on paper */
  {
  #ifdef APP_SPLASH
-@@ -844,7 +909,13 @@ static void fm1_main(void)
+@@ -844,7 +952,13 @@ static void fm1_main(void)
                                                       * VDDIO 3.2 V, WiFi's regulator automatic (fm1_sys.h) */
          fm1_clock_read(clock_boot);
          clock_fix = (int8_t)fm1_clock_stock();      /* the stock 360 MHz, whichever bootloader started us (fm1_clock.h) */
@@ -1298,7 +1360,7 @@ index dd7cde2..645a7d0 100644
  #if FM1B_WIFI
          if (flash_ok)
              FL_FAR(fl_uid_ram)(flash_uid);
-@@ -857,6 +928,11 @@ static void fm1_main(void)
+@@ -857,18 +971,50 @@ static void fm1_main(void)
              ota_boot_cleanup();
              fl_plain_window_init();                 /* the data area read in place, unencrypted (plat_data) */
          }
@@ -1309,8 +1371,13 @@ index dd7cde2..645a7d0 100644
 +#endif
      }
      lcd_init();
++    BOOT_AT(BT_LCD);
      palette_set(APP_PALETTE);
-@@ -867,8 +943,31 @@ static void fm1_main(void)
+     splash();
++    BOOT_AT(BT_LOGO);
+     if (fm1b_dbg.magic != DBG_MAGIC) {
+         memset(&fm1b_dbg, 0, sizeof fm1b_dbg);
+         fm1b_dbg.magic = DBG_MAGIC;
      }
      fm1b_dbg.in_audio = 0;                          /* (.noinit: a crash inside the render left it set, and safe mode,
                                                       * with no render to clear it, then never polled USB) */
@@ -1335,6 +1402,8 @@ index dd7cde2..645a7d0 100644
 +        if (top > 1u && PLAT_DATA_OK(top - 1u, 1u))
 +            fm1_guard_pc_top(FL_XIP(top) - 1u);
 +    }
++    BOOT_AT(BT_RES);
++    SPLASH_STEP(~0u);
 +#else
      if (safe_mode)
          safe_main();                                /* never returns */
@@ -1342,34 +1411,84 @@ index dd7cde2..645a7d0 100644
      if (fm1_crash.magic == FM1_CRASH_MAGIC && fm1_crash.count != fm1b_dbg.crash_seen) {
          char b[16];                                 /* a crash since the last boot: say so, a moment */
          fm1b_dbg.crash_seen = fm1_crash.count;
-@@ -876,8 +975,8 @@ static void fm1_main(void)
+@@ -876,8 +1022,9 @@ static void fm1_main(void)
          b[1] = 'C';
          b[2] = ' ';
          hexs(b + 3, fm1_crash.pc);
 -        sys_box(0, 176, 240, SYS_S, "RESTARTED AFTER A CRASH", RGB(255, 80, 60), 1);
 -        sys_box(0, 196, 240, SYS_S, b, C_GRAY, 1);
++        SPLASH_STEP(0u);                            /* (the logo at full under the note, as before) */
 +        sys_line(176, "RESTARTED AFTER A CRASH", RGB(255, 80, 60));
 +        sys_line(196, b, C_GRAY);
          fm1_wdt_feed();
          fm1_delay_ms(2500);
          fm1_wdt_feed();
-@@ -888,6 +987,12 @@ static void fm1_main(void)
+@@ -888,15 +1035,29 @@ static void fm1_main(void)
      fm1_adc_init();
      panel_init();
      led_pos_init();
 +#ifdef APP_STORE_HOME
 +    /* OGS (2.3): every object home (storage.c st_tidy: an older firmware saved to the other half of a pair, or the
 +     * power went before the tidying): the spares are free, and an older firmware finds every last save */
-+    while (flash_ok && st_tidy() > 0)
++    while (flash_ok && st_tidy() > 0) {
 +        fm1_wdt_feed();
++        SPLASH_STEP(~0u);
++    }
 +#endif
++    BOOT_AT(BT_TIDY);
  #if FM1B_CPU2
      cpu2_boot();
      cpu2_booting = 1;                               /* (plat_cpu2_set: the second core starts in app_init or never) */
-@@ -926,6 +1031,10 @@ static void fm1_main(void)
+ #endif
++    BOOT_AT(BT_CPU2);
++    SPLASH_STEP(~0u);
+     app_init();                                     /* the app's engine and its saved state (or defaults) */
+ #if FM1B_CPU2
+     cpu2_booting = 0;
+ #endif
++    BOOT_AT(BT_APP);
++    SPLASH_STEP(~0u);
+     audio_init();
++    BOOT_AT(BT_AUDIO);
+     usb_start();
+ #if FM1B_TRS
+     uart_midi_init();                               /* before TIMER5: it read-modify-writes port H too */
+@@ -906,14 +1067,17 @@ static void fm1_main(void)
+     fm1_timer5_start(isr_timer5, 4);
+     fm1_guard_lock_top();
+     fm1_irq_enable_all();
+-    fm1_delay_ms(30);
++    BOOT_AT(BT_USB);
++    boot_wait(30u, BOOT_PAUSE - 30u);
+     if ((fm1_in.buttons & 3u) == 3u)
+         panel_setup();                              /* OCT- + OCT+ held at power-on */
+     if (fm1_in.buttons & (1u << panel.btn[B_REC]))
+         enter_uboot("UPDATE MODE (REC)");           /* REC held at power-on: the chip's update mode, the same key as
+                                                      * m-bootloader's (which takes it first when it is installed): a way
+                                                      * in when this firmware starts but its USB cannot be reached */
+-    fm1_delay_ms(400);
++    boot_wait(BOOT_PAUSE - 30u, 0u);
++    SPLASH_STEP(0u);
++    BOOT_AT(BT_FULL);
+     radio_boot_note();                                /* what ended the last Bluetooth run, into its log */
+     if (!radio_last_bad && APP_BLE_AT_BOOT)
+         ble_start();                                /* Bluetooth is on, as on the stock firmware (unless the app's
+@@ -921,11 +1085,22 @@ static void fm1_main(void)
+ #ifdef APP_BOOT
+     app_boot();                                     /* the app's own start (a radio), the platform up */
+ #endif
++    BOOT_AT(BT_UI);
+     app_ui_init();
+ 
      for (;;) {
          fm1_wdt_feed();
          usb_retry(fm1_ms);
++#ifdef APP_SPLASH_STEP
++        if (!boot_ms[BT_CFG] && usb.config == 1u)
++            BOOT_AT(BT_CFG);                        /* (the start's steps: USB configured, the light over) */
++        if (!boot_ms[BT_LIGHT] && !fm1_led_anim_on())
++            BOOT_AT(BT_LIGHT);
++#endif
 +#if FM1B_CPU2
 +        if (fm1_ms > 5000u && fm1_cpu1_on && !cpu2_seen.ok)
 +            cpu2_seen.ok = 1;                           /* (OGS 2.2.0) its start worked: see cpu2.c cpu2_seen */
@@ -1377,7 +1496,7 @@ index dd7cde2..645a7d0 100644
          if (fm1_ms > 30000u && bootguard.pending) {     /* a crash or hang in the first 30 s counts */
              bootguard.pending = 0;
              bootguard.failed = 0;
-@@ -934,11 +1043,18 @@ static void fm1_main(void)
+@@ -934,11 +1109,18 @@ static void fm1_main(void)
              int32_t a = fm1_an.con || fm1_an.pend ? (int32_t)fm1_an.master : fm1_adc_read(FM1_ADC_MASTER);
              if (a >= 0) {
                  knob += (a * 16 - knob) / 8;
@@ -1399,7 +1518,7 @@ index dd7cde2..645a7d0 100644
              batt_t = fm1_ms;
              if (b > 0)
                  batt_raw = batt_raw ? batt_raw + (b - batt_raw) / 16 : b;
-@@ -977,12 +1093,19 @@ static void fm1_main(void)
+@@ -977,12 +1159,19 @@ static void fm1_main(void)
          if (usb.ota_req) {
              usb.ota_req = 0;
              app_panic();                            /* silence: the update rewrites the flash */
@@ -1419,7 +1538,7 @@ index dd7cde2..645a7d0 100644
  #if FM1B_CDC
          cdc_task();
  #endif
-@@ -998,11 +1121,25 @@ static void fm1_main(void)
+@@ -998,11 +1187,25 @@ static void fm1_main(void)
      }
  }
  
@@ -1447,7 +1566,7 @@ index dd7cde2..645a7d0 100644
                                                       * cleared below: held (registers only) */
  #endif
  #ifdef APP_CSTART
-@@ -1034,13 +1171,56 @@ void fm1_cstart(void)
+@@ -1034,13 +1237,56 @@ void fm1_cstart(void)
      fm1_irq_init();
      for (d = _bss_start; d < _bss_end; d++)
          *d = 0;
@@ -1863,7 +1982,7 @@ index 0000000..95ca2eb
 +    return 0;
 +}
 diff --git a/device/plat_fm1.c b/device/plat_fm1.c
-index 9d462de..59d3b61 100644
+index 9d462de..35af00a 100644
 --- a/device/plat_fm1.c
 +++ b/device/plat_fm1.c
 @@ -41,11 +41,14 @@ int32_t plat_enc(int role)
@@ -1881,7 +2000,63 @@ index 9d462de..59d3b61 100644
  int plat_battery(void)                           /* (a level moves once the reading is 4 past its threshold) */
  {
      static const int16_t AT[3] = {531, 561, 591};
-@@ -177,18 +180,21 @@ const uint8_t *plat_data(uint32_t off)
+@@ -82,10 +85,13 @@ void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t
+     static int level = -1;
+     uint8_t nl[FM1_NCOL] = {0}, dl[FM1_NCOL] = {0};
+     uint32_t i, c;
++    const int run = fm1_led_run_on();               /* (OGS 3.3) a run over the keys (plat_led_run): the buttons only */
+     if (glow > 0 && glow != level) {
+         fm1_led_dim_level(glow == 1 ? 1u : 0u);     /* 1: DIM LO, 2: DIM HI */
+         level = glow;
+     }
++    if (!run && fm1_led_anim_on())                  /* (OGS 3.2.1) the power-on light has them (plat_led_sweep) */
++        return;
+     for (i = 0; i < NB + NKEYS; i++) {
+         uint32_t id = i < NB ? panel.btn[i] : 14u + (i - NB);
+         int on = i < NB ? (buttons >> i) & 1u : (keys >> (i - NB)) & 1u;
+@@ -104,8 +110,9 @@ void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t
+     else if (glow > 0 && (dim_buttons & LED_PLAY_GREEN))
+         dl[8] |= 1u << 1;
+     for (c = 0; c < FM1_NCOL; c++) {
+-        fm1_led[c] = nl[c];
+-        fm1_led_dim[c] = dl[c];
++        const uint32_t m = run ? fm1__an_km[c] : 0u;   /* (OGS 3.3) the run's keys stay its */
++        fm1_led[c] = (uint8_t)((fm1_led[c] & m) | (nl[c] & ~m));
++        fm1_led_dim[c] = (uint8_t)((fm1_led_dim[c] & m) | (dl[c] & ~m));
+     }
+     {   /* the mirror's view: PLAY lit (either LED), and bit 15 PLAY lit red */
+         uint32_t play = 1u << B_PLAY, lit = buttons & ((1u << NB) - 1u);
+@@ -117,6 +124,9 @@ void plat_lights_mid(uint32_t buttons, uint32_t keys)   /* felucca-bsp's steady
+ {
+     uint8_t ml[FM1_NCOL] = {0};
+     uint32_t i, c;
++    const int run = fm1_led_run_on();               /* (OGS 3.3) a run over the keys (plat_led_run): the buttons only */
++    if (!run && fm1_led_anim_on())                  /* (OGS 3.2.1) the power-on light has them (plat_led_sweep) */
++        return;
+     for (i = 0; i < NB + NKEYS; i++) {
+         uint32_t id = i < NB ? panel.btn[i] : 14u + (i - NB);
+         uint8_t q = led_pos[id];
+@@ -124,8 +134,18 @@ void plat_lights_mid(uint32_t buttons, uint32_t keys)   /* felucca-bsp's steady
+             ml[q >> 3] |= (uint8_t)(1u << (q & 7u));
+     }
+     for (c = 0; c < FM1_NCOL; c++)
+-        fm1_led_mid[c] = (uint8_t)(ml[c] & ~fm1_led[c]);
++        fm1_led_mid[c] = (uint8_t)(ml[c] & ~fm1_led[c] & ~(run ? fm1__an_km[c] : 0u));
+ }
++void plat_led_sweep(int glow, uint32_t ms)          /* (OGS 3.2.1) the glow's strength first: the sweep's faint end is it */
++{
++    if (glow > 0)
++        fm1_led_dim_level(glow == 1 ? 1u : 0u);
++    fm1_led_anim_start(glow > 0, ms * 10u / 11u);  /* (frames of 1.1 ms) */
++}
++/* (OGS 3.3) a run over the keys while working, as long as the power-on light's runs at its 2.5 s ((2273 - 128) / 3 frames,
++ * ~0.79 s); kind 3 from the middle out over 1.5 s (1364 frames of 1.1 ms: its user 2026-12-22, SOLO <-> MULTI "as long as the
++ * SOLO / MULTI label shows", 1500 ms); the glow's strength stays plat_lights' */
++void plat_led_run(int kind, int glow) { fm1_led_run_start(glow > 0, kind >= 2 ? 1u : 0u, kind == 3 ? 1364u : 715u); }
+ static uint8_t glow_on = 1, play_red;
+ void plat_glow(int on) { glow_on = (uint8_t)(on != 0); }
+ void plat_play_red(int red) { play_red = (uint8_t)(red != 0); }
+@@ -177,18 +197,21 @@ const uint8_t *plat_data(uint32_t off)
  {
      return flash_ok && PLAT_DATA_OK(off, 1u) ? (const uint8_t *)FL_XIP(off) : 0;
  }
@@ -1908,7 +2083,7 @@ index 9d462de..59d3b61 100644
  }
  /* a pull from the host in the update's framing (ota.c ota_read), and how long it may take */
  int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { return n > 512u ? -1 : ota_read(addr, dst, n); }
-@@ -200,6 +206,15 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms)
+@@ -200,6 +223,15 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms)
  /* USB audio full: the render at full level for the USB audio input, MASTER after it (main_fm1.c render_block) */
  static volatile uint8_t uac_full;
  void plat_usb_audio_full(int on) { uac_full = (uint8_t)(on != 0); }
@@ -1924,7 +2099,7 @@ index 9d462de..59d3b61 100644
  void plat_yield(void)
  {
      ble_poll();                                   /* Bluetooth: its notifications go out while the screen draws */
-@@ -207,7 +222,8 @@ void plat_yield(void)
+@@ -207,7 +239,8 @@ void plat_yield(void)
      wifi_poll();                                  /* WiFi's tasks, once on */
  #endif
  #ifdef APP_YIELD
@@ -1934,7 +2109,7 @@ index 9d462de..59d3b61 100644
  #endif
  }
  
-@@ -314,6 +330,108 @@ int plat_store_load(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? s
+@@ -314,6 +347,108 @@ int plat_store_load(uint32_t obj, void *dst, uint32_t max) { return flash_ok ? s
  int plat_store_head(uint32_t obj, void *dst, uint32_t n) { return flash_ok ? st_load_head(obj, dst, n) : -1; }
  int plat_store_size(uint32_t obj) { return flash_ok ? st_size(obj) : -1; }
  int plat_store_save(uint32_t obj, const void *src, uint32_t len) { return flash_ok ? st_save(obj, src, len) : -9; }
@@ -2944,7 +3119,7 @@ index 512374b..4adbc71 100644
  #include "main_fm1.c"
 +
 diff --git a/host/plat_host.c b/host/plat_host.c
-index 85620fd..fe00b9f 100644
+index 85620fd..05938c0 100644
 --- a/host/plat_host.c
 +++ b/host/plat_host.c
 @@ -44,6 +44,14 @@
@@ -2975,7 +3150,26 @@ index 85620fd..fe00b9f 100644
  int plat_battery(void) { return 3; }   /* (the host and the emulator: full) */
  /* the lights ("leds"): bright, and dim (glow 0: none); PLAY's green counts as PLAY */
  void plat_lights(uint32_t b, uint32_t k, uint32_t db, uint32_t dk, int glow)
-@@ -477,12 +489,14 @@ const uint8_t *plat_data(uint32_t off)
+@@ -184,13 +196,17 @@ void plat_lights(uint32_t b, uint32_t k, uint32_t db, uint32_t dk, int glow)
+                     (b & play ? 1u << 15 : 0u), k);
+     }
+ }
++static uint32_t mid_btn;                /* (OGS 3.2.1) plat_lights_mid's buttons (web_mid_buttons: the tests) */
+ static uint32_t mid_keys;               /* plat_lights_mid's keys: "leds" (and the browser's web_dim_keys) shows them as
+                                          * the glow */
+ void plat_lights_mid(uint32_t b, uint32_t k)
+ {
+-    (void)b;
++    mid_btn = b & ~lit_btn;
+     mid_keys = k & ~lit_keys;
+ }
++void plat_led_sweep(int glow, uint32_t ms) { (void)glow; (void)ms; }   /* (OGS 3.2.1) the device's power-on light: not shown here */
++static uint32_t led_runs;               /* (OGS 3.3) plat_led_run: how many << 4 | the last kind (web_led_run: the tests) */
++void plat_led_run(int kind, int glow) { (void)glow; led_runs = ((led_runs | 15u) + 1u) | ((uint32_t)kind & 15u); }   /* (not shown) */
+ static int glow_on = 1;                 /* the device's button glow (plat_glow) */
+ void plat_glow(int on) { glow_on = on; }
+ void plat_play_red(int red) { (void)red; }      /* the device's PLAY colour: green, red while recording */
+@@ -477,12 +493,14 @@ const uint8_t *plat_data(uint32_t off)
      data_init();
      return PLAT_DATA_OK(off, 1u) ? &data_area[off - DATA_BASE] : 0;
  }
@@ -2990,7 +3184,7 @@ index 85620fd..fe00b9f 100644
      return 0;
  }
  int plat_data_write(uint32_t off, const void *src, uint32_t n)
-@@ -501,6 +515,7 @@ int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { (void)addr, (void)
+@@ -501,6 +519,7 @@ int plat_host_read(uint32_t addr, uint8_t *dst, uint32_t n) { (void)addr, (void)
  void plat_host_patience(uint32_t try_ms, uint32_t total_ms) { (void)try_ms, (void)total_ms; }
  static int uac_full;                            /* plat_usb_audio_full: the render at full level, MASTER after it */
  void plat_usb_audio_full(int on) { uac_full = on != 0; }
@@ -2998,7 +3192,7 @@ index 85620fd..fe00b9f 100644
  
  /* flash: one buffer per object, kept across a simulated reboot */
  static uint8_t store[OBJ_NOBJ][PLAT_STORE_MAX];
-@@ -546,6 +561,7 @@ int plat_store_size(uint32_t obj)
+@@ -546,6 +565,7 @@ int plat_store_size(uint32_t obj)
      store_ready();
      return obj >= OBJ_NOBJ || store_len[obj] <= 0 ? -1 : store_len[obj];
  }
@@ -3006,7 +3200,7 @@ index 85620fd..fe00b9f 100644
  int plat_store_save(uint32_t obj, const void *src, uint32_t len)
  {
      store_ready();
-@@ -557,9 +573,66 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
+@@ -557,9 +577,66 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len)
      store_writes++;
      return 0;
  }
@@ -3073,7 +3267,7 @@ index 85620fd..fe00b9f 100644
  uint32_t plat_xruns(void) { return 0; }
  uint32_t plat_ticks24(void)                     /* the host's monotonic clock, at the device's rate */
  {
-@@ -569,7 +642,26 @@ uint32_t plat_ticks24(void)                     /* the host's monotonic clock, a
+@@ -569,7 +646,26 @@ uint32_t plat_ticks24(void)                     /* the host's monotonic clock, a
             (uint32_t)t.tv_nsec % 1000u * PLAT_TICKS_PER_US / 1000u;
  }
  
@@ -3100,7 +3294,7 @@ index 85620fd..fe00b9f 100644
  /* the second core, simulated: a job runs at once, in order (the same sums as the device's split) */
  static int cpu2_on;
  int plat_cpu2_set(int on) { cpu2_on = on; return 0; }
-@@ -589,6 +681,9 @@ uint32_t plat_cpu2_bad(void) { return 0; }
+@@ -589,6 +685,9 @@ uint32_t plat_cpu2_bad(void) { return 0; }
  int plat_cpu2_barred(void) { return 0; }
  uint32_t plat_cpu2_stack(void) { return 0; }
  #endif
@@ -3110,7 +3304,7 @@ index 85620fd..fe00b9f 100644
  
  /* -------------------------------------------------------------- app --- */
  #define ANN_NAME APP_NAME " " APP_VERSION
-@@ -749,6 +844,7 @@ static int sim_backup(const char *path)
+@@ -749,6 +848,7 @@ static int sim_backup(const char *path)
      fclose(f);
      return 0;
  }
@@ -3118,7 +3312,7 @@ index 85620fd..fe00b9f 100644
  static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10 playing, 3 the head, 4..6 damaged */
  {
      size_t n, pos = 16;
-@@ -775,16 +871,19 @@ static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10
+@@ -775,16 +875,19 @@ static int sim_restore(const char *path)          /* 0, or backup.c's RS_E_*: 10
      if (pos + 4 != n || sim_rd32(sim_img + pos) != sim_crc32(0, sim_img, pos))
          return 6;
      pos = 16;
@@ -3140,7 +3334,7 @@ index 85620fd..fe00b9f 100644
  }
  #endif
  
-@@ -957,9 +1056,9 @@ static void run_ms(uint32_t ms)
+@@ -957,9 +1060,9 @@ static void run_ms(uint32_t ms)
  #endif
          while (audio_due_ms <= (double)now_ms) {      /* APP_BLOCK-frame blocks, as the device renders them */
              double t0 = now_ns(), dt;
@@ -3152,7 +3346,7 @@ index 85620fd..fe00b9f 100644
                  for (k = 0; k < 2u * APP_BLOCK; k++)
                      blk[k] = (int32_t)((float)blk[k] * g);
              }
-@@ -1068,6 +1167,18 @@ static int expect(const char *what, const char *val)
+@@ -1068,6 +1171,18 @@ static int expect(const char *what, const char *val)
          got = (int)store_writes;
      else if (!strcmp(what, "store_tries"))
          got = (int)store_tries;
@@ -3171,7 +3365,7 @@ index 85620fd..fe00b9f 100644
  #if FM1B_BACKUP
      else if (!strcmp(what, "restore_rc"))
          got = restore_rc;
-@@ -1339,6 +1450,7 @@ int main(int argc, char **argv)
+@@ -1339,6 +1454,7 @@ int main(int argc, char **argv)
              plat_host_exact = 0;
          } else if (!strcmp(cmd, "master")) {
              master = (uint32_t)atoi(a);
@@ -3179,7 +3373,7 @@ index 85620fd..fe00b9f 100644
              run_ms(40);                         /* as the device's smoothing settles */
          } else if (!strcmp(cmd, "midi")) {
              int dev = !strcmp(a, "BLE-DEV"), p = dev ? PORT_BLE : find_name(PORT_N, NPORTS, a);
-@@ -1467,6 +1579,12 @@ int main(int argc, char **argv)
+@@ -1467,6 +1583,12 @@ int main(int argc, char **argv)
              fclose(f);
          } else if (!strcmp(cmd, "flash_fail")) {
              store_fail = atoi(a);
@@ -3192,7 +3386,7 @@ index 85620fd..fe00b9f 100644
          } else if (!strcmp(cmd, "clock")) {           /* clock N [MS]: N MIDI clocks in (F8), MS apart (default 21) */
              int n = atoi(a), gap = b[0] ? atoi(b) : 21;
              for (; n > 0; n--) {
-@@ -1518,6 +1636,7 @@ int main(int argc, char **argv)
+@@ -1518,6 +1640,7 @@ int main(int argc, char **argv)
                      return 2;
                  }
              } else {                                  /* (the device's message after it: main_fm1.c usb_cmd) */
@@ -3201,7 +3395,7 @@ index 85620fd..fe00b9f 100644
                  app_say(restore_rc == 10 ? "STOP FIRST" : "RESTORE FROM USB",
                          !restore_rc ? "RESTORED" : restore_rc == 10 ? "then restore" : "NOT RESTORED");
 diff --git a/include/plat.h b/include/plat.h
-index 2140404..07bf318 100644
+index 2140404..9b3e0d4 100644
 --- a/include/plat.h
 +++ b/include/plat.h
 @@ -34,7 +34,10 @@ uint32_t plat_ms(void);
@@ -3215,7 +3409,24 @@ index 2140404..07bf318 100644
  int plat_battery(void);                /* the battery: 0 (empty) .. 3 (full), 4 a USB host powers the FM-1, -1 not read
                                          * yet (the keys' readings own the converter: APP_KEY_SENSE) */
  
-@@ -181,6 +184,10 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms);   /* each try's wai
+@@ -45,6 +48,16 @@ void plat_lights(uint32_t buttons, uint32_t keys, uint32_t dim_buttons, uint32_t
+ /* a third level, between the glow and lit (~12 % of lit; ~8 % with glow 1): these buttons and keys, unless lit, until
+  * the next call (0, 0: none). Call it after plat_lights each time the lights change */
+ void plat_lights_mid(uint32_t buttons, uint32_t keys);
++/* (OGS 3.2.1) the power-on light (felucca-bsp fm1_led_anim.h, Felucca 1.1): a light runs over the keys from the left,
++ * then the buttons swell up and settle (~0.7 s from the scan's start); glow as plat_lights' (0: it ends dark). Once, at
++ * the start; until it ends, or a key or a button goes down, plat_lights and plat_lights_mid leave it the LEDs. (3.2.1,
++ * 2026-12-21) ms longer than ~0.7 s: three runs, left to right, right to left, from the middle out, then the buttons */
++void plat_led_sweep(int glow, uint32_t ms);   /* (OGS 3.2.1) ms: how long, all runs (the start logo's time left) */
++/* (OGS 3.3) one run of that light over the keys while working, ~0.8 s: kind 1 from the left (as its first run), 2 from the
++ * middle out to both ends (as its third), 3 the same over 1.5 s. The keys only: the buttons are plat_lights' and plat_lights_mid's meanwhile, the keys
++ * theirs again once it ends. A key or a button pressed after it started ends it at once (one held then does not); glow as
++ * plat_lights' (the keys passed keep it; 0: they go dark). A new one starts over */
++void plat_led_run(int kind, int glow);
+ /* the same, simpler: the lit buttons and keys, the unlit buttons glowing if plat_glow(1); PLAY lights green, red
+  * while plat_play_red(1) */
+ void plat_leds(uint32_t buttons, uint32_t keys);
+@@ -181,6 +194,10 @@ void plat_host_patience(uint32_t try_ms, uint32_t total_ms);   /* each try's wai
  /* USB audio full (FM1B_UAC): 1, the USB audio input at full level (the app's render at gain 4096), MASTER for the
   * speaker and headphones only; 0, both at MASTER (the default) */
  void plat_usb_audio_full(int on);
@@ -3226,7 +3437,7 @@ index 2140404..07bf318 100644
  
  /* the keys' velocity and pressure (an app with APP_KEY_SENSE): on, the scan reads the keys on the analog rows and
   * hands each reading to the app (app_key_sample, app_key_probe); off by default */
-@@ -200,6 +207,39 @@ int plat_store_size(uint32_t obj);                           /* its length in by
+@@ -200,6 +217,39 @@ int plat_store_size(uint32_t obj);                           /* its length in by
                                                                 * wants it whole or not at all checks it first) */
  int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
  #define PLAT_STORE_MAX 3840u           /* bytes per object */
@@ -3266,7 +3477,7 @@ index 2140404..07bf318 100644
  /* The objects are the app's (app.h): an enum that includes OBJ_PANEL (the panel calibration, the platform's) and
   * ends with OBJ_NOBJ, and APP_STORE_MAP, each object's flash offset: two 4 KiB sectors (A/B) from there, inside the
   * data area (0x97000..0xDFFFF) or Felucca's settings sector pair at 0xFC000. An object's number is written in its
-@@ -209,6 +249,14 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
+@@ -209,6 +259,14 @@ int plat_store_save(uint32_t obj, const void *src, uint32_t len);   /* 0 = ok */
  uint32_t plat_cpu_pct(void);
  uint32_t plat_xruns(void);
  
@@ -3281,7 +3492,7 @@ index 2140404..07bf318 100644
  /* a free-running count of PLAT_TICKS_PER_US ticks a microsecond, for timing spans shorter than plat_ms can: a part of
   * the render, say. Device: TIMER4, from the 24 MHz crystal (one register read); host: its monotonic clock, at the same
   * rate. No lock and no state, so the audio interrupt and the tick may call it too. It wraps every 2^32 ticks (179 s):
-@@ -216,6 +264,47 @@ uint32_t plat_xruns(void);
+@@ -216,6 +274,47 @@ uint32_t plat_xruns(void);
  #define PLAT_TICKS_PER_US 24u
  uint32_t plat_ticks24(void);
  
@@ -3329,7 +3540,7 @@ index 2140404..07bf318 100644
  /* The second core (fm1.toml cpu2 = true: FM1B_CPU2; felucca-bsp's chip/fm1_cpu1.h, Melodee's): a worker for a part of
   * the render. Start it in app_init (the one time it may start: at power-on, before the audio and the timers); the
   * render hands it a job, does its own share, then waits for it. One job at a time. A failure (it misread a job, it
-@@ -237,6 +326,15 @@ int plat_cpu2_gave_up(void);           /* why it is off: 0 no, 1 it misread a jo
+@@ -237,6 +336,15 @@ int plat_cpu2_gave_up(void);           /* why it is off: 0 no, 1 it misread a jo
  uint32_t plat_cpu2_bad(void);          /* the jobs it misread */
  int plat_cpu2_barred(void);            /* 1: one core until power-off (given up, or the first core crashed beside it) */
  uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone, in bytes */
@@ -3345,7 +3556,7 @@ index 2140404..07bf318 100644
  
  /* the app's optional hooks (app.h defines the macro when it has the function):
   *   APP_TICK        void app_tick(void)           1 kHz, in the timer interrupt (a clock, a sequencer)
-@@ -254,6 +352,9 @@ uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone,
+@@ -254,6 +362,9 @@ uint32_t plat_cpu2_stack(void);        /* how deep its stack (2816 B) has gone,
   *                   from the scan's interrupt
   *   APP_SYSEX       int app_sysex(const uint8_t *p, uint32_t n)   a SysEx frame from USB the platform does not take
   *                   (p: the bytes between F0 and F7); 1 = the app's. Its answers: plat_sysex_send. Main loop
@@ -3602,8 +3813,136 @@ index 6ab96c2..e28e8ce 100644
      dev = FakeFM1(other)
      ok(run(["restore", path], dev, ask=lambda p: False) == 1 and dev.req is None,
         "not confirmed here: cancelled, nothing sent")
+diff --git a/tests/install_test.py b/tests/install_test.py
+index 77a425b..a47ea5b 100755
+--- a/tests/install_test.py
++++ b/tests/install_test.py
+@@ -68,8 +68,9 @@ class FakeFM1:
+     """a MIDI backend with one FM-1 on it"""
+ 
+     def __init__(self, image, identity="FM-1_015", name="FM-1", unplug_after=None, after_write="FM-1_900",
+-                 stall_after=None, bad_addr=None, refuse_arm=False):
++                 stall_after=None, bad_addr=None, refuse_arm=False, loader_name="Felucca Update"):
+         self.image, self.unplug_after, self.after_write = image, unplug_after, after_write
++        self.loader_name = loader_name
+         self.refuse_arm, self.armed, self.arms = refuse_arm, False, []
+         self.stall_after, self.bad_addr = stall_after, bad_addr
+         self.served = self.bad = self.upgrades = 0
+@@ -131,7 +132,7 @@ class FakeFM1:
+             if self.stall_after and self.served >= self.stall_after:
+                 return
+             if addr == I.FINISH_CHECK:
+-                threading.Timer(0.05, self.boot, ("ota-FM-1_900", "Felucca Update")).start()
++                threading.Timer(0.05, self.boot, ("ota-FM-1_900", self.loader_name)).start()
+             elif addr == I.FINISH_WRITE:
+                 threading.Timer(0.05, self.boot, (self.after_write, "Felucca")).start()
+             else:
+@@ -329,9 +330,28 @@ def against_js():
+     ok(I.LOADER_MARK in raw, f"{clean.name} carries the Felucca loader marker")
+ 
+ 
++def wrong_names():
++    """(OGS 3.2.1) an FM-1's name read wrong over USB (1-3 wrong bytes before felucca-bsp e0_hold): still found"""
++    raw = package()
++    image = I.logical_image(raw)
++    p = pkgfile("ok.fwsc", raw)
++    for app, ldr in (("OG Synth", "Feluc\u00a2a Update"), ("OG Sy\u00a2th 1", "Felucca Update 1"),
++                     ("2- OG Synth", "Felucca U"), ("O\ufffd Synth", "Felucc\u4e00\u4e01Update")):
++        dev = FakeFM1(image, name=app, loader_name=ldr)
++        rc, out, err = cli([p, "--yes"], dev)
++        ok(rc == 0 and dev.bad == 0 and dev.upgrades == 2 and "done: the FM-1 runs FM-1_900" in out,
++           f"install with the names read wrong: {app!r} -> {ldr!r}")
++    for other in ("OG Deck 0", "Fel", "Launchpad Mini 1", "Digital Piano"):
++        ok(not I.fm1_port(other), f"not an FM-1's name, never probed: {other!r}")
++    dev = FakeFM1(image, name="OG Deck 0")
++    rc, out, err = cli([p, "--yes"], dev)
++    ok(rc == 3 and dev.upgrades == 0, "a near name that is not one (OG Deck) -> exit 3, nothing sent")
++
++
+ wire()
+ installs()
+ errors()
++wrong_names()
+ from_open()
+ against_js()
+ shutil.rmtree(TMP, ignore_errors=True)
+diff --git a/tests/installer_boot_test.mjs b/tests/installer_boot_test.mjs
+index f381acb..edeceb8 100644
+--- a/tests/installer_boot_test.mjs
++++ b/tests/installer_boot_test.mjs
+@@ -6,7 +6,7 @@
+ // and comes back as itself. A firmware that refuses the package asks for nothing: no "success", nothing written.
+ //   node tests/installer_boot_test.mjs web/m-bootloader/fm1-uboot-1.2.fwsc
+ import fs from "fs";
+-import { Updater, pack7, unpack7 } from "../web/fm1ota.js";
++import { Updater, pack7, unpack7, fm1Port } from "../web/fm1ota.js";
+ import { productOf, logicalImage, ufwEntries } from "../web/fm1pkg.js";
+ 
+ let fails = 0;
+@@ -74,5 +74,11 @@ check(productOf(raw) === "FM-1_099" && ldr && ldr.len > 0, "the package: FM-1_09
+   try { await new Updater(dev.access).installBoot(image, PRODUCT); } catch (e) { err = e; }
+   check(err && err.code === "bootrefused" && !dev.finished && dev.served === 0, "a firmware that refuses it: bootrefused, nothing asked");
+ }
++// (OGS 3.2.1) an FM-1's name read wrong over USB (1-3 wrong bytes before felucca-bsp e0_hold) is still probed; other gear never
++{
++  const ours = ["OG Synth", "Felucca Update", "Feluc\u00a2a Update", "OG Sy\u00a2th", "2- OG Synth", "Felucca U", "O\ufffd Synth", "FM-1"];
++  const other = ["OG Deck 0", "Fel", "Launchpad Mini 1", "Digital Piano", "MIDIIN2 (Launchkey)"];
++  check(ours.every(fm1Port) && !other.some(fm1Port), "fm1Port: the names read wrong probed, other gear never");
++}
+ console.log(fails ? "INSTALLER BOOT TEST FAILED" : "installer boot test passed");
+ process.exit(fails ? 1 : 0);
+diff --git a/tests/installer_refused_test.mjs b/tests/installer_refused_test.mjs
+new file mode 100644
+index 0000000..c795d3e
+--- /dev/null
++++ b/tests/installer_refused_test.mjs
+@@ -0,0 +1,32 @@
++// SPDX-License-Identifier: MPL-2.0
++// (OGS 3.2.1) web/fm1ota.js Updater.install after the staged loader: the old firmware back instead of the update loader
++// (m-bootloader 3.x "UPDATER REFUSED", 2026-12-18) = "refused", nothing appearing at all = "noloader" as before, the
++// loader = it writes. Stage, wait and find are stand-ins (the whole conversation is in installer_boot_test / install_test).
++//   node tests/installer_refused_test.mjs
++import { Updater } from "../web/fm1ota.js";
++
++let fails = 0;
++const check = (ok, msg) => { console.log(`${msg.padEnd(60)} ${ok ? "ok" : "FAIL"}`); if (!ok) fails++; };
++const realSetTimeout = globalThis.setTimeout;
++globalThis.setTimeout = (f) => realSetTimeout(f, 0);              // (the 3 s pauses: at once)
++
++async function run(after) {                                      // after: what the USB shows once the loader should be there
++  const up = new Updater({ inputs: new Map(), outputs: new Map() });
++  let closed = 0, wrote = false;
++  const dev = (text, model) => ({ id: { text, model }, link: { close: () => { closed++; } } });   // (IS_OTA: model ota-...)
++  up.stage = async () => {};
++  up.waitFor = async (filter) => { const d = after === "loader" ? dev("ota-FM-1", "ota-FM-1") : null; return d && filter(d.id) ? d : null; };
++  up.find = async (filter) => { const d = after === "old" ? dev("FM-1_1313030100", "FM-1") : null; return d && filter(d.id) ? d : null; };
++  up.write = async () => { wrote = true; return { finished: false, lost: true, served: 0 }; };
++  try { await up.install(new Uint8Array(8), "FM-1_1313030201", () => {}); return { code: "none", closed, wrote }; }
++  catch (e) { return { code: e.code, msg: e.message, closed, wrote }; }
++}
++
++const r1 = await run("old");
++check(r1.code === "refused" && r1.closed === 1 && !r1.wrote && /FM-1_1313030100/.test(r1.msg), `old firmware back: refused (${r1.code})`);
++const r2 = await run("none");
++check(r2.code === "noloader" && !r2.wrote, `nothing back: noloader as before (${r2.code})`);
++const r3 = await run("loader");
++check(r3.wrote && r3.code === "lost", `the loader: it writes (${r3.code})`);
++console.log(fails ? `FAIL: ${fails}` : "installer refused: all ok");
++process.exit(fails ? 1 : 0);
+diff --git a/tests/run_tests.sh b/tests/run_tests.sh
+index f4e9e90..6842894 100755
+--- a/tests/run_tests.sh
++++ b/tests/run_tests.sh
+@@ -31,6 +31,7 @@ run installer "$PY" tests/install_test.py
+ # the web installer's m-bootloader step (web/fm1ota.js installBoot) against a simulated FM-1
+ if command -v node >/dev/null 2>&1; then
+     run installer-boot node tests/installer_boot_test.mjs web/m-bootloader/fm1-uboot-1.2.fwsc
++    run installer-refused node tests/installer_refused_test.mjs   # (OGS 3.2.1) stara aplikacja zamiast loadera: refused
+ else
+     echo "  skip installer-boot (no node)"
+ fi
 diff --git a/tools/build.py b/tools/build.py
-index 9a8e9f2..878da81 100755
+index 9a8e9f2..5e8c8d0 100755
 --- a/tools/build.py
 +++ b/tools/build.py
 @@ -18,6 +18,7 @@ APP_DIR holds the app (app.h, app.c, its sources) and its fm1.toml:
@@ -3746,16 +4085,20 @@ index 9a8e9f2..878da81 100755
  def tc_all(*cmds):
      # at most 4 at once: a podman machine drops concurrent container connections (ssh EOF)
      with ThreadPoolExecutor(min(len(cmds), int(os.environ.get("FM1B_JOBS", "4")))) as ex:
-@@ -305,6 +400,8 @@ def build_loader():
+@@ -304,7 +399,12 @@ def build_loader():
+     image = (LDR / "loader.bin").read_bytes()
      if not image or len(image) > 0x14000:
          raise SystemExit("loader: image empty or too big")
++    if len(image) > 0x5B1C:         # OGS 3.2.1: m-bootloader runs an update loader only up to M-VAVE's own size
++        raise SystemExit(f"loader: image {len(image)} B > 23 324 B: m-bootloader refuses it (UPDATER REFUSED; "
++                         "its rust/src/formats.rs UPDATE_MAX; OG Synth tools/mboot_check.py)")
      ota = ldr_wrap(image)
 +    if len(ota) > 0x5000 - 0x200:   # OGS: the staging area (bsp chip/ota.c OTA_AREA_LEN - 0x200) refuses a bigger one
 +        raise SystemExit(f"loader: ota.bin {len(ota)} B does not fit the staging area")
      (LDR / "ota.bin").write_bytes(ota)
      bss = [int(ln.split()[0], 16) for ln in syms.splitlines() if ln.rstrip().endswith("_bss_end")]
      print(f"loader: image {len(image)} B at {LOADER_LOAD:#x}" + (f", bss end {bss[0]:#x}" if bss else ""))
-@@ -543,10 +640,13 @@ def build_app():
+@@ -543,10 +643,13 @@ def build_app():
      if WIFI:
          flags += ["-DFM1B_WIFI=1", "-DSHIM_WIFI=1", *inc(SRC / "ble" / "shim")]
      flags += opt_flags()
@@ -3771,7 +4114,7 @@ index 9a8e9f2..878da81 100755
          v = os.environ.get(flag)    # unset: fm1.toml's, the app's (app.h) or the platform's default (device/unity.c)
          if v in ("0", "1"):
              flags.append(f"-D{flag}={v}")
-@@ -593,27 +693,42 @@ def build_app():
+@@ -593,27 +696,42 @@ def build_app():
              if r.returncode:
                  sys.stderr.write(r.stderr)
                  raise SystemExit(f"build: {ir} failed")
@@ -3820,7 +4163,7 @@ index 9a8e9f2..878da81 100755
                                 ("common/bin/objdump", "-t", elf),
                                 ("common/bin/objdump", "-d", f"-mcpu={CPU}", elf),
                                 ("common/bin/objdump", "-d", f"-mcpu={CPU}", "-j", ".ram_text", elf))
-@@ -622,22 +737,429 @@ def build_app():
+@@ -622,22 +740,429 @@ def build_app():
      def symv(name):
          return int(re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M).group(1), 16)
      img = bytearray((OUT / "text.bin").read_bytes())
@@ -3897,7 +4240,7 @@ index 9a8e9f2..878da81 100755
 +
 +
 +def isle_cut(elf, syms, symv):
-+    """(OGS 2.3, miejsce M4) the code and constants the link put in the islands (device/app.ld .isle0-.isle12: the
++    """(OGS 2.3, miejsce M4) the code and constants the link put in the islands (device/app.ld .isle0-.isle13: the
 +    sections .isleK.* that an app's ir_pass names, each function reported as "ISLEFN K UNIT NAME") -> ISLE_CODE, each
 +    island's bytes from its start (islands_layout puts the resources after them). Checked: the islands are where the
 +    loader writes them, each is as long as its symbols say, and a function the pass sent to an island is in it (or
@@ -4251,7 +4594,7 @@ index 9a8e9f2..878da81 100755
  def mul64_near_loads(dis, window=4):
      """functions with a load in flight beside a 32x32->64-bit multiply (rN_rM = rA * rB): one up to two instructions
      before it, or one after it before its product is used (using it waits for the multiply). On the FM-1 such code
-@@ -686,13 +1208,21 @@ def check(img, syms, dis, rt):
+@@ -686,13 +1211,21 @@ def check(img, syms, dis, rt):
            for m2 in [re.search(r"^([0-9a-f]+) .*\s" + n + r"$", syms, re.M)] if m2]
      in_c1 = (lambda ln: (mm2 := LINE.match(ln)) is not None and c1[0] <= int(mm2.group(1), 16) < c1[1]) \
          if len(c1) == 2 else (lambda ln: False)   # (the second core's loop: it may call into the flash, see the top)
@@ -4275,7 +4618,7 @@ index 9a8e9f2..878da81 100755
      skip_fns, fn = set(CONF.get("rom_check_skip", [])), ""
      for ln in dis.splitlines():     # nothing may call or load an address in the chip ROM
          mm = LINE.match(ln)
-@@ -720,7 +1250,7 @@ def check(img, syms, dis, rt):
+@@ -720,7 +1253,7 @@ def check(img, syms, dis, rt):
          else:
              notes.append("--no-ble: no Bluetooth code linked")
      if len(img) > APP_SLOT:
@@ -4284,7 +4627,7 @@ index 9a8e9f2..878da81 100755
      # the FPU is single precision; a soft-double routine in the image means a double crept in
      soft = sorted(set(re.findall(r"\s(__(?:add|sub|mul|div|neg|cmp|eq|ne|lt|le|gt|ge|un|extendsf|truncdf|fixdf|fixunsdf|floatsidf|floatunsidf|floatdidf)\w*df\w*)$", syms, re.M)))
      if soft and (BLE or WIFI):
-@@ -733,9 +1263,13 @@ def check(img, syms, dis, rt):
+@@ -733,9 +1266,13 @@ def check(img, syms, dis, rt):
      def sym(name):
          mm = re.search(r"^([0-9a-f]+) .*\s" + name + r"$", syms, re.M)
          return int(mm.group(1), 16) if mm else 0
@@ -4300,7 +4643,7 @@ index 9a8e9f2..878da81 100755
      if os.environ.get("FM1B_POOL_SPARE", "").isdigit():   # an app's own build for itself (a demo build with mirror)
          spare = int(os.environ["FM1B_POOL_SPARE"])
      notes.append(f"image {len(img)} B; RAM .data+.bss {bss} B of {ram}; pool {pool} B of {pool_max}")
-@@ -743,6 +1277,8 @@ def check(img, syms, dis, rt):
+@@ -743,6 +1280,8 @@ def check(img, syms, dis, rt):
          errors.append("RAM region overflow")
      if pool_max - pool < spare:                   # keep some of the pool spare
          errors.append(f"pool headroom {pool_max - pool} B < {spare} B")
@@ -4309,7 +4652,7 @@ index 9a8e9f2..878da81 100755
      return errors, notes
  
  
-@@ -908,7 +1444,7 @@ def build_web():
+@@ -908,7 +1447,7 @@ def build_web():
  
  
  def main():
@@ -4318,7 +4661,7 @@ index 9a8e9f2..878da81 100755
      ap = argparse.ArgumentParser()
      ap.add_argument("app", type=Path, help="the app's directory (with fm1.toml)")
      ap.add_argument("--release", metavar="X.Y[.Z]", help="release build: identity id_prefix + XXYYZZ, version string X.Y[.Z]")
-@@ -922,6 +1458,7 @@ def main():
+@@ -922,6 +1461,7 @@ def main():
      NAME = CONF.get("name", APP.name).lower()
      BLE = bool(CONF.get("ble")) and not a.no_ble
      WIFI = bool(CONF.get("wifi"))
@@ -4326,7 +4669,7 @@ index 9a8e9f2..878da81 100755
      CPU2 = (bool(CONF.get("cpu2")) and os.environ.get("FM1B_CPU2") != "0") or os.environ.get("FM1B_CPU2") == "1"
      if BLE and WIFI:
          raise SystemExit("fm1.toml: ble and wifi together are not supported yet (one radio a build; --no-ble for WiFi)")
-@@ -973,15 +1510,30 @@ def main():
+@@ -973,15 +1513,30 @@ def main():
      parts = [("Bluetooth MIDI", BLE), ("Bluetooth MIDI devices", BLE and bool(CONF.get("ble_central"))), ("WiFi", WIFI),
               ("USB audio in", on("usb_audio_in", "FM1B_UAC", True)),
               ("USB audio out", on("usb_audio_out", "FM1B_UAC_OUT", True) and on("usb_audio_in", "FM1B_UAC", True)),
@@ -4441,20 +4784,48 @@ index e021a7c..588f947 100644
      print(f"done: restored ({kind.who} reloaded what it saves)", file=out)
      return 0
 diff --git a/tools/fm1_install.py b/tools/fm1_install.py
-index eb69903..f21dc2a 100755
+index eb69903..ec21914 100755
 --- a/tools/fm1_install.py
 +++ b/tools/fm1_install.py
-@@ -33,7 +33,7 @@ FINISH_CHECK, FINISH_WRITE = 0xE0000000, 0xF0000000
+@@ -33,7 +33,24 @@ FINISH_CHECK, FINISH_WRITE = 0xE0000000, 0xF0000000
  MAXDATA = 512
  BLOCKS, BLK, KEEP = 20, 0x30, 0x2F
  LOADER_MARK = b"FELUCCA-LOADER-1"
 -PORT_RE = re.compile(r"fm-?1|felucca|ota|composite|sinco|usb-midi", re.I)   # never probe other gear
 +PORT_RE = re.compile(r"fm-?1|og ?synth|felucca|ota|composite|sinco|usb-midi", re.I)   # never probe other gear
++# (OGS 3.2.1) an FM-1's name read wrong: before OGS 3.2.1 (felucca-bsp usb.c e0_hold) the FM-1 sent 1-3 wrong bytes in
++# 1.5-2 % of its names on a bus shared through a hub with a device that streams (a USB headset): "Feluc¢a Update"
++FM1_NAMES = ("og synth", "felucca update")
++
++
++def fm1_port(name):
++    """a port name an FM-1 may have: a known one (PORT_RE), or one of FM1_NAMES read wrong - the same length with up
++    to 2 characters off, or cut short to 4 characters or more (Windows' " 1" after it and "2- " before it aside)"""
++    if PORT_RE.search(name or ""):
++        return True
++    n = re.sub(r"^\d+-\s*|\s+\d+$", "", name or "").lower()
++    for k in FM1_NAMES:
++        if len(n) == len(k) and sum(a != b for a, b in zip(n, k)) <= 2:
++            return True
++        if 4 <= len(n) < len(k) and k.startswith(n):
++            return True
++    return False
  
  # seconds; the tests shorten them
  DELAY = {"open": 0.3, "start": 2.0, "reply": 0.01, "loader": 3.0, "reboot": 3.0, "retry": 1.0,
+@@ -289,8 +306,8 @@ class Updater:
+             mine = [n for n in names if self.port.lower() in n.lower()]
+             if only_port:
+                 return mine
+-            return mine + [n for n in names if n not in mine and PORT_RE.search(n)]
+-        return [n for n in names if PORT_RE.search(n)]
++            return mine + [n for n in names if n not in mine and fm1_port(n)]
++        return [n for n in names if fm1_port(n)]
+ 
+     def find(self, want=None, only_port=True):
+         """the first matching port that answers the handshake (and want(identity))"""
 diff --git a/tools/fm1pkg_make.py b/tools/fm1pkg_make.py
-index a47fa2b..7bdee3c 100755
+index a47fa2b..602f596 100755
 --- a/tools/fm1pkg_make.py
 +++ b/tools/fm1pkg_make.py
 @@ -11,11 +11,23 @@
@@ -4482,7 +4853,7 @@ index a47fa2b..7bdee3c 100755
  """
  import argparse
  import os
-@@ -30,6 +42,20 @@ KEY = 0x980F
+@@ -30,6 +42,21 @@ KEY = 0x980F
  FLASH_HDR = bytes.fromhex("20022f104cc900f00f001010a4ff4e5d0b41e0cd781dc856417fb367cf9f")
  UFW_CHIP = b"AC791N"
  SDK = None
@@ -4491,19 +4862,20 @@ index a47fa2b..7bdee3c 100755
 +RES_AT = 0x14                                        # the entry's byte with the region's flash address (LDR_RES_AT)
 +XRES_WINDOWS = ((0xE5000, 0xE7000),)                 # where the loader lets one be (LDR_X1_LO, LDR_X1_HI)
 +ISL_TYPE = 103                                       # (OGS 2.3) the islands' pack (ldr_core.c LDR_ISL_TYPE)
-+ISL_N = 13                                           # the loader's islands (LDR_ISL_N), ISL_SIZE each
++ISL_N = 14                                           # the loader's islands (LDR_ISL_N), ISL_SIZE each
 +ISL_SIZE = 0x2000
 +ISL_AT = (0xC1000, 0xC5000, 0xCF000, 0xD3000, 0xD7000, 0x9D000, 0xDD000, 0x98000, 0xF9000, 0xBE000,
-+          0xBC000, 0xBA000, 0xC9000)                 # where the loader writes them (ldr_core.c LDR_ISL; device/app.ld ISLE0-12;
++          0xBC000, 0xBA000, 0xC9000, 0xB8000)        # where the loader writes them (ldr_core.c LDR_ISL; device/app.ld ISLE0-13;
 +                                                     # (OGS 2.3, miejsce: opcja 1) 5 and 6 added; (OGS 3.1.0, USB AUDIO) 7: the
 +                                                     # halves of OBJ_MTX's and OBJ_MAC's pairs; (OGS 3.2.0) 8: the halves of
 +                                                     # OBJ_SET2's and OBJ_XTRA's, in the XDATA1 window; 9, 10 and 11: the last 24 KiB
 +                                                     # of OG Synth's USER WAVE place 3, no object's; (DRAW 16) 12: the halves
-+                                                     # of OBJ_FXX's and OBJ_FXP2's pairs, two of the store's four spares)
++                                                     # of OBJ_FXX's and OBJ_FXP2's pairs, two of the store's four spares;
++                                                     # (OGS 3.3.0) 13: the rest of USER WAVE place 3, which is gone)
  
  
  def _crc_table():
-@@ -147,13 +173,54 @@ def flash_image(app, key):
+@@ -147,13 +174,54 @@ def flash_image(app, key):
      return bytes(f)
  
  
@@ -4561,7 +4933,7 @@ index a47fa2b..7bdee3c 100755
          e[0x40:0x40 + len(name)] = name.encode()
          ents.append((e, off, d))
          off += len(d)
-@@ -195,10 +262,18 @@ def main():
+@@ -195,10 +263,18 @@ def main():
      ap.add_argument("--product", default="FM-1_900")
      ap.add_argument("--key", type=lambda s: int(s, 0), default=KEY)
      ap.add_argument("--sdk", type=Path, help="JieLi AC79 SDK checkout (default: $AC79_SDK)")
@@ -4955,7 +5327,7 @@ index a0317e1..49a97d4 100755
              "EXTRA": "", "EXTRAS_JS": "const EXTRAS = [];",
              "TERMINAL": "You can also back up from a terminal. Run <code>python3 tools/fm1_backup.py</code> in fm1-base's "
 diff --git a/web/backup/index.html b/web/backup/index.html
-index f3e945c..31aed75 100644
+index f3e945c..8241de9 100644
 --- a/web/backup/index.html
 +++ b/web/backup/index.html
 @@ -87,9 +87,9 @@ cable. This page works in Chrome or Edge, and there is nothing to install.</p>
@@ -5002,7 +5374,27 @@ index f3e945c..31aed75 100644
    };
  
    function fail(code, msg) { const e = new Error(msg); e.code = code; return e; }
-@@ -293,7 +296,7 @@ const PB = (() => {
+@@ -279,9 +282,18 @@ const PB = (() => {
+ 
+   // the first MIDI port pair that answers as an FM-1 (ports named after the firmware first); a Link from makeLink(input, output)
+   const NAME_RE = new RegExp(NAME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
++  // (OGS 3.2.1) or the firmware's name read wrong (fm1ota.js fm1Port: before OGS 3.2.1 the FM-1 sent 1-3 wrong bytes in
++  // 1.5-2 % of its names on a hub shared with a device that streams): the same length with up to 2 characters off
++  const near = (s) => {
++    const n = (s || "").replace(/^\d+-\s*|\s+\d+$/g, "").toLowerCase(), k = NAME.toLowerCase();
++    if (n.length !== k.length) return n.length >= 4 && n.length < k.length && k.startsWith(n);
++    let d = 0;
++    for (let i = 0; i < k.length; i++) d += n[i] !== k[i];
++    return d <= 2;
++  };
+   async function find(access, makeLink) {
+     const ins = [...access.inputs.values()].filter((p) => p.state !== "disconnected" &&
+-      (NAME_RE.test(p.name || "") || /fm-?1|felucca|composite|sinco|usb-midi/i.test(p.name || "")));   // never probe other gear
++      (NAME_RE.test(p.name || "") || near(p.name) || /fm-?1|felucca|composite|sinco|usb-midi/i.test(p.name || "")));   // never probe other gear
+     ins.sort((a, b) => NAME_RE.test(b.name) - NAME_RE.test(a.name));
+     const outs = [...access.outputs.values()];
+     const base = (s) => (s || "").replace(/\s+\d+$/, "");
+@@ -293,7 +305,7 @@ const PB = (() => {
        try { await input.open(); await output.open(); } catch (_) { continue; }
        const link = makeLink(input, output);
        const id = await handshake(link);
@@ -5011,7 +5403,7 @@ index f3e945c..31aed75 100644
        if (id) other = other || id;
        link.close();
      }
-@@ -336,18 +339,26 @@ const PB = (() => {
+@@ -336,18 +348,26 @@ const PB = (() => {
    }
  
    // send a checked backup image: answer the FM-1's reads until it reports -> 0 restored, else its code (PLAYING, DECLINED, ...)
@@ -5042,7 +5434,7 @@ index f3e945c..31aed75 100644
          }
          continue;
        }
-@@ -357,18 +368,19 @@ const PB = (() => {
+@@ -357,18 +377,19 @@ const PB = (() => {
        const top = (r.addr & 0xFF000000) >>> 0;
        if (top === OK_ADDR || top === FAIL_ADDR || top === ASK_ADDR) {
          link.send(response(r.addr, [0x73, 0x75, 0x63, 0x63, 0x65, 0x73, 0x73, 0], r.fl));   // "success\0"
@@ -5067,7 +5459,7 @@ index f3e945c..31aed75 100644
             pack7, unpack7, crc32, frame, parseFrame, response, parseRequest, parseIdentity, parse, split, join, summary, find, backup,
             restore };
  })();
-@@ -440,16 +452,23 @@ async function connect() {
+@@ -440,16 +461,23 @@ async function connect() {
  }
  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
  
@@ -5101,7 +5493,7 @@ index f3e945c..31aed75 100644
      for (const ex of EXTRAS) {
        say(`Receiving ${esc(ex.what)} from ${esc(FW.name)}&hellip;`);
        lastPct = -100;
-@@ -457,14 +476,27 @@ $("backup").addEventListener("click", async () => {
+@@ -457,14 +485,27 @@ $("backup").addEventListener("click", async () => {
        const data = await ex.backup(dev.link, (f) => { sayProgress(`Receiving ${esc(ex.what)}: ${Math.floor(f * 100)} percent`, Math.floor(f * 100)); progress(f * 100); });
        sections.push({ tag: ex.tag, data, ex });
      }
@@ -5137,7 +5529,7 @@ index f3e945c..31aed75 100644
      progress(null);
      say(`Done. <b>${esc(name)}</b> is in your downloads. It holds ${esc(PB.summary(PB.parse(image).objs))}` +
          sections.map((s) => `, and ${esc(s.ex.check(s.data))}`).join("") + "." +
-@@ -506,20 +538,44 @@ $("file").addEventListener("change", async (e) => {
+@@ -506,20 +547,44 @@ $("file").addEventListener("change", async (e) => {
  
  $("restore").addEventListener("click", async () => {
    if (busy || !picked) return;
@@ -5186,7 +5578,7 @@ index f3e945c..31aed75 100644
      });
      progress(null);
      if (code === 0 && picked.sections.length) {
-@@ -534,14 +590,15 @@ $("restore").addEventListener("click", async () => {
+@@ -534,14 +599,15 @@ $("restore").addEventListener("click", async () => {
          }
        }
        progress(null);
@@ -5208,10 +5600,10 @@ index f3e945c..31aed75 100644
      if (dev) dev.link.close();
      setBusy(false);
 diff --git a/web/emu/emu_web.c b/web/emu/emu_web.c
-index 4e182de..1ce9184 100644
+index 4e182de..fe033e0 100644
 --- a/web/emu/emu_web.c
 +++ b/web/emu/emu_web.c
-@@ -108,7 +108,7 @@ __attribute__((used, visibility("default"))) void web_enc(int role, int32_t n)
+@@ -108,11 +108,13 @@ __attribute__((used, visibility("default"))) void web_enc(int role, int32_t n)
      if (role >= 0 && role < NE)
          enc_acc[role] += n;
  }
@@ -5220,7 +5612,13 @@ index 4e182de..1ce9184 100644
  __attribute__((used, visibility("default"))) uint32_t web_lit_buttons(void) { return lit_btn; }
  __attribute__((used, visibility("default"))) uint32_t web_lit_keys(void) { return lit_keys; }
  __attribute__((used, visibility("default"))) uint32_t web_dim_buttons(void) { return dim_btn; }
-@@ -142,6 +142,12 @@ __attribute__((used, visibility("default"))) void web_store_set_len(uint32_t obj
+ __attribute__((used, visibility("default"))) uint32_t web_dim_keys(void) { return dim_keys | mid_keys; }
++__attribute__((used, visibility("default"))) uint32_t web_mid_buttons(void) { return mid_btn; }   /* (OGS 3.2.1) */
++__attribute__((used, visibility("default"))) uint32_t web_led_run(void) { return led_runs; }   /* (OGS 3.3) plat_led_run */
+ 
+ /* MIDI: in from the page (port PORT_*: a Web MIDI input is USB), out as the app sent it (USB-MIDI packets) */
+ __attribute__((used, visibility("default"))) void web_midi_in(uint32_t port, uint32_t pkt)
+@@ -142,6 +144,12 @@ __attribute__((used, visibility("default"))) void web_store_set_len(uint32_t obj
  __attribute__((used, visibility("default"))) uint32_t web_store_writes(void) { return store_writes; }
  __attribute__((used, visibility("default"))) uint32_t web_nobj(void) { return OBJ_NOBJ; }
  __attribute__((used, visibility("default"))) uint32_t web_store_max(void) { return PLAT_STORE_MAX; }
@@ -5234,10 +5632,10 @@ index 4e182de..1ce9184 100644
  #ifdef APP_WEB
  #include "web.c"                        /* the app's own exports for its page (app.h APP_WEB) */
 diff --git a/web/fm1ota.js b/web/fm1ota.js
-index 482c784..5937592 100644
+index 482c784..f7b86ae 100644
 --- a/web/fm1ota.js
 +++ b/web/fm1ota.js
-@@ -11,6 +11,9 @@ const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
+@@ -11,7 +11,14 @@ const HS_QUERY = [0xF0, 0x00, 0x32, 0x45, 0x00, 0x00, 0x00, 0x40, 0x7F, 0xF7];
  const UPGRADE = [0xF0, 0x22, 0x24, 0x35, 0x7F, 0xF7];
  const MAXDATA = 512;
  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -5245,24 +5643,62 @@ index 482c784..5937592 100644
 +// back (the FM-1 restarting into the loader or the new firmware) — the install hung there (2026-10-30)
 +const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error("timeout")), ms))]);
  const IS_OTA = (id) => /^ota-/i.test(id.model);
++// (OGS 3.3.0, 2026-12-22) Edge 159 on Windows: a port's close() takes effect a moment later. An open() before that resolves
++// at once (the port still reads open), and the late close then shuts the port: the next handshake never arrives ("FM-1 not
++// found" every time with the m-bootloader option, and when resuming from the loader; real FM-1). Link.close() gives the
++// promise of both closes, and whoever opens the same ports next waits for it — as ogsynth.cc's installer already did.
  
  // M-VAVE's FM1 Open firmware (V10, 2026-10): its updater takes only a package it has been told about
-@@ -101,7 +104,11 @@ class Link {
+ // first (cmd 49 reads its state, cmd 50 arms it with the image length and the package's SHA-256); then
+@@ -23,8 +30,8 @@ const OPEN_RE = /^FM1_(OFFICIAL_OPEN|COMMUNITY_\d+)$/;
+ // (felucca-bsp chip/ota.c: a well-made writer, a bootable boot area), not a list of known files
+ const IS_STOCK = (product) => /^FM-1_0\d\d$/.test(product) && product !== "FM-1_099";
+ 
+-// errors carry a code the pages translate: notfound, model, stopped, noloader, lost, noreturn,
+-// mismatch (detail: the identity the device reports), badreq
++// errors carry a code the pages translate: notfound, model, stopped, noloader, refused (the old firmware came back instead of
++// the loader), lost, noreturn, mismatch (detail: the identity the device reports), badreq
+ function fail(code, msg, detail = "") { const e = new Error(msg); e.code = code; e.detail = detail; return e; }
+ 
+ export function pack7(data) {
+@@ -101,7 +108,12 @@ class Link {
      }
      return this.q.shift() || null;
    }
 -  close() { this.input.onmidimessage = null; }
 +  // the ports themselves too: a port left open while the device restarts hung Edge's MIDI (2026-10-30)
++  // (OGS 3.3.0) -> the promise of both closes having taken effect (find() waits for it before it opens the same ports again)
 +  close() {
 +    this.input.onmidimessage = null;
-+    for (const p of [this.input, this.output]) try { p.close().catch(() => {}); } catch (_) { /* (old browsers) */ }
++    return Promise.all([this.input, this.output].map((p) => { try { return p.close().catch(() => {}); } catch (_) { return null; } }));
 +  }
  }
  
  async function handshake(link, tries = 3) {
-@@ -144,9 +151,12 @@ async function query(link, cmd, payload = []) {
+@@ -143,10 +155,33 @@ async function query(link, cmd, payload = []) {
+   return null;
  }
  
++// (OGS 3.2.1) a port name an FM-1 may have: a known one, or one of FM1_NAMES read wrong - the same length with up to 2
++// characters off, or cut short to 4 characters or more. Before OGS 3.2.1 (felucca-bsp usb.c e0_hold) the FM-1 sent 1-3
++// wrong bytes in 1.5-2 % of its names on a bus shared through a hub with a device that streams (a USB headset):
++// "Feluc¢a Update". tools/fm1_install.py fm1_port is the same.
++const PORT_RE = /fm-?1|og ?synth|felucca|ota|composite|sinco|usb-midi/i;   // never probe other gear
++const FM1_NAMES = ["og synth", "felucca update"];
++export function fm1Port(name) {
++  const s = String(name || "");
++  if (PORT_RE.test(s)) return true;
++  const n = s.replace(/^\d+-\s*|\s+\d+$/g, "").toLowerCase();
++  return FM1_NAMES.some((k) => {
++    if (n.length === k.length) {
++      let d = 0;
++      for (let i = 0; i < k.length; i++) d += n[i] !== k[i];
++      return d <= 2;
++    }
++    return n.length >= 4 && n.length < k.length && k.startsWith(n);
++  });
++}
++
  export class Updater {
 -  constructor(access, log) {
 +  // refresh: () => a new MIDIAccess. On Windows a port that appears during an install (the loader, the new
@@ -5274,12 +5710,12 @@ index 482c784..5937592 100644
    }
  
    // every in/out pair with the same port name that answers the handshake
-@@ -154,10 +164,11 @@ export class Updater {
+@@ -154,31 +189,35 @@ export class Updater {
      const outs = [...this.access.outputs.values()];
      for (const input of this.access.inputs.values()) {
        if (input.state === "disconnected") continue;
 -      if (!/fm-?1|felucca|ota|composite|sinco|usb-midi/i.test(input.name || "")) continue;   // never probe other gear
-+      if (!/fm-?1|og ?synth|felucca|ota|composite|sinco|usb-midi/i.test(input.name || "")) continue;   // never probe other gear
++      if (!fm1Port(input.name)) continue;   // never probe other gear
        const output = outs.find((o) => o.name === input.name) || (outs.length === 1 ? outs[0] : null);
        if (!output) continue;
 -      try { await input.open(); await output.open(); } catch (_) { continue; }
@@ -5288,7 +5724,11 @@ index 482c784..5937592 100644
        const link = new Link(input, output);
        const id = await handshake(link, 2);
        if (id && (!filter || filter(id))) return { link, id, name: input.name };
-@@ -168,17 +179,20 @@ export class Updater {
+-      link.close();
++      await link.close();
+     }
+     return null;
+   }
  
    async waitFor(filter, ms) {
      const end = Date.now() + ms;
@@ -5311,7 +5751,7 @@ index 482c784..5937592 100644
      let served = 0, bytes = 0, last = Date.now();
      for (;;) {
        const pkt = await link.read(1000);
-@@ -192,7 +206,7 @@ export class Updater {
+@@ -192,7 +231,7 @@ export class Updater {
        last = Date.now();
        if (r.addr === 0xE0000000 || r.addr === 0xF0000000) {
          link.send(response(r.addr, [...new TextEncoder().encode("success"), 0]));
@@ -5320,7 +5760,7 @@ index 482c784..5937592 100644
          continue;
        }
        if (r.len > MAXDATA || r.addr + r.len > image.length) throw fail("badreq", `bad request ${r.addr.toString(16)}+${r.len}`);
-@@ -206,8 +220,30 @@ export class Updater {
+@@ -206,8 +245,30 @@ export class Updater {
      }
    }
  
@@ -5353,7 +5793,7 @@ index 482c784..5937592 100644
      const step = onStep || (() => {});
      const dev = await this.find((id) => !IS_OTA(id));
      if (!dev) throw fail("notfound", "FM-1 not found (USB cable, and no other app using it?)");
-@@ -217,18 +253,27 @@ export class Updater {
+@@ -217,19 +278,34 @@ export class Updater {
      step("start", dev.id.text);
      dev.link.send(UPGRADE);
      await sleep(2000);
@@ -5373,18 +5813,53 @@ index 482c784..5937592 100644
      step("loader");
      await sleep(3000);
 -    const ota = await this.waitFor(IS_OTA, 30000);
+-    if (!ota) throw fail("noloader", "the update loader did not appear. Replug the USB cable and press Install again: the device stays in update mode until it is finished.");
 +    const ota = await this.waitFor(IS_OTA, 60000);
-     if (!ota) throw fail("noloader", "the update loader did not appear. Replug the USB cable and press Install again: the device stays in update mode until it is finished.");
++    if (!ota) {
++      // OGS 3.2.1: the old firmware back instead of the loader = something before it (m-bootloader 3.x: "UPDATER REFUSED",
++      // M-Code 2026-12-18) did not start the staged loader. Nothing was written; "update mode was not found" misled
++      const old = await this.find((id) => !IS_OTA(id));
++      if (old) { old.link.close(); throw fail("refused", `the device restarted its old firmware (${old.id.text}) instead of the update loader: nothing was written`); }
++      throw fail("noloader", "the update loader did not appear. Replug the USB cable and press Install again: the device stays in update mode until it is finished.");
++    }
      const s2 = await this.write(ota, image, step);
      if (!s2.finished) throw fail(s2.lost ? "lost" : "stopped", `the loader ${s2.lost ? "was disconnected" : "stopped"} after ${s2.served} requests. Replug and press Install again to resume.`);
      step("reboot");
      await sleep(3000);
 -    const back = await this.waitFor((id) => !IS_OTA(id), 40000);
+-    if (!back) throw fail("noreturn", "the device did not come back: power-cycle it");
 +    const back = await this.waitFor((id) => !IS_OTA(id), 60000);
-     if (!back) throw fail("noreturn", "the device did not come back: power-cycle it");
++    if (!back) { this.log(`written: ${product}, the FM-1 restarts with it`); step("done", product); return product; }   /* (OGS 3.3.0, as ogsynth.cc) the loader confirmed the write */
      back.link.close();
      if (back.id.text !== product) throw fail("mismatch", `installed, but the device reports ${back.id.text}`, back.id.text);
-@@ -280,10 +325,10 @@ export class Updater {
+     step("done", back.id.text);
+@@ -240,17 +316,23 @@ export class Updater {
+   // stages the package's installer (no flash.bin: any well-made writer, felucca-bsp chip/ota.c) and resets; the bootloader
+   // runs it, it rewrites the boot area [0, 0x4000) only and restarts into the firmware. It never talks to us:
+   // we wait for the firmware to come back. A firmware that does not know it refuses it, and nothing is written.
+-  async installBoot(image, product, onStep) {
++  // (OGS 3.3.0) leave: called at the firmware's last answer, before it restarts; true = the page is going away (it sees the
++  // return after a reload) and nothing is waited for here. Edge 159 on Windows sometimes missed this restart (the same
++  // port name back within seconds): the port stayed "connected" and answered nothing, "did not come back" with the FM-1
++  // fine (2026-12-22, a real FM-1, 4 installs of 6 with m-bootloader)
++  async installBoot(image, product, onStep, leave) {
+     const step = onStep || (() => {});
+     const dev = await this.waitFor((id) => !IS_OTA(id) && id.text === product, 40000);
+     if (!dev) throw fail("noreturn", "the device did not come back: power-cycle it");
+     step("bootstart");
+     dev.link.send(UPGRADE);
+     await sleep(2000);
+-    const s = await this.serve(dev.link, image, 0xE0000000, 8000);
++    let left = false;
++    const s = await this.serve(dev.link, image, 0xE0000000, 8000, null, leave && (() => { left = !!leave(); }));
+     dev.link.close();
+     if (!s.finished) throw fail(s.lost ? "lost" : "bootrefused", `m-bootloader: the device stopped after ${s.served} requests: nothing was written`);
+     step("bootwrite");
++    if (left) return "";
+     await sleep(3000);
+     const back = await this.waitFor((id) => !IS_OTA(id), 40000);
+     if (!back) throw fail("noreturn", "the device did not come back: power-cycle it");
+@@ -280,10 +362,10 @@ export class Updater {
    }
  
    // step 2 with the loader found by find()/waitFor()
@@ -5398,7 +5873,7 @@ index 482c784..5937592 100644
      return s2;
    }
 diff --git a/web/installer.html b/web/installer.html
-index 6e65819..5562225 100644
+index 6e65819..5a0b787 100644
 --- a/web/installer.html
 +++ b/web/installer.html
 @@ -62,6 +62,7 @@
@@ -5417,7 +5892,7 @@ index 6e65819..5562225 100644
      install: "インストール", other: "English",
      manual: "{{NAME}} のページへ",
      direct: "USB ケーブルはパソコンに直接つないでください。Probe や Transporter などの機材は不要です。",
-@@ -147,11 +149,14 @@ const TEXT = {
+@@ -147,12 +149,16 @@ const TEXT = {
      nomidi: "このブラウザでは使えません。Chrome か Edge で開いてください。", loadfail: "読み込めませんでした: ",
      start: "開始します", verify: "確認中", loader: "書き込みモードに切り替え中", write: "書き込み中",
      reboot: "再起動中", done: "完了しました", stopped: "途中で止まりました。USB を挿し直してもう一度押してください。",
@@ -5430,9 +5905,11 @@ index 6e65819..5562225 100644
 +    wipe: "OG Synth のデータを消去しています（純正ファームウェアのため）…",
 +    noupdate: "この FM-1 は書き込みを始めませんでした。2026 年秋以降の FM-1 はメモリーチップが新しく、古いファームウェアはそこから更新できません。REC を押したまま電源を入れ（UPDATE MODE）、M-VAVE の M-UPGRADE で純正ファームウェアに戻してから、もう一度インストールしてください。",
      noloader: "書き込みモードの FM-1 が見つかりません。USB を挿し直してもう一度押してください（終わるまで書き込みモードのままです）。",
++    refused: "FM-1 は更新を始めず、元のファームウェアで再起動しました。FM-1 のブートプログラム（m-bootloader など）がこのファームウェアを受け付けませんでした。何も書き込まれていないので、FM-1 はこれまで通り使えます。再起動中に画面に何が表示されたか、お知らせください。",
      noreturn: "FM-1 が戻ってきません。電源を入れ直してください。",
      mismatch: "書き込みは終わりましたが、FM-1 が別のバージョンを報告しています: ",
-@@ -179,6 +184,7 @@ const TEXT = {
+     badpkg: "インストールするファイルが壊れています。ページを再読み込みしてください。",
+@@ -179,6 +185,7 @@ const TEXT = {
      intro: "Connect the FM-1 by USB, then press Install. It works in Chrome or Edge; the browser asks once to allow MIDI: allow it.",
      newtab: " (opens in a new tab)", progress: "Progress", pct: ", {n} percent",
      warn: "Do not unplug the USB cable while writing.",
@@ -5440,7 +5917,7 @@ index 6e65819..5562225 100644
      install: "Install", other: "日本語",
      manual: "Back to {{NAME}}",
      direct: "Connect the USB cable directly to the computer. No probe or Transporter is needed.",
-@@ -197,11 +203,14 @@ const TEXT = {
+@@ -197,12 +204,16 @@ const TEXT = {
      nomidi: "This browser cannot do it. Open the page in Chrome or Edge.", loadfail: "Could not load: ",
      start: "Starting", verify: "Verifying", loader: "Switching to update mode", write: "Writing",
      reboot: "Restarting", done: "Done", stopped: "Stopped. Replug the USB cable and press Install again.",
@@ -5453,18 +5930,22 @@ index 6e65819..5562225 100644
 +    wipe: "Erasing OG Synth's data, so the stock firmware starts clean…",
 +    noupdate: "The FM-1 did not start the update. Newer FM-1s (sold since autumn 2026) have a different memory chip, and an older firmware on them can't update itself. Hold REC while switching the FM-1 on (the screen says UPDATE MODE), put the stock firmware back with M-VAVE's M-UPGRADE (m-vave.com/download), then install again.",
      noloader: "The FM-1 in update mode was not found. Replug the USB cable and press Install again (it stays in update mode until it is finished).",
++    refused: "The FM-1 did not start the update and restarted its old firmware: a boot program on it (for example m-bootloader) refused this firmware. Nothing was written, so the FM-1 works as before. Please let us know what its screen showed while it restarted.",
      noreturn: "The FM-1 did not come back. Power-cycle it.",
      mismatch: "Written, but the FM-1 reports another version: ",
-@@ -229,7 +238,7 @@ const TEXT = {
+     badpkg: "The file to install is damaged. Reload the page.",
+@@ -229,8 +240,8 @@ const TEXT = {
  let lang = "en";                                 /* English first; 日本語 is a click away */
  const t = (k) => TEXT[lang][k];
  /* what happens goes to two regions: #status (polite) the steps and the progress, #alert a failure */
 -const FAILS = new Set(["nomidi", "loadfail", "stopped", "error", "denied", "notfound", "model", "lost", "noloader",
+-                       "noreturn", "mismatch", "badpkg", "stockbad", "bootrefused"]);
 +const FAILS = new Set(["nomidi", "loadfail", "stopped", "error", "denied", "notfound", "model", "lost", "noloader", "noupdate",
-                        "noreturn", "mismatch", "badpkg", "stockbad", "bootrefused"]);
++                       "noreturn", "mismatch", "badpkg", "stockbad", "bootrefused", "refused"]);
  let lastKey = null, lastArg = "", lastPct = null;
  const textOf = (k, arg, pct) => t(k) + arg + (pct == null ? "" : t("pct").replace("{n}", pct));
-@@ -262,9 +271,11 @@ const say = (txt) => { lastKey = null; $("alert").textContent = ""; $("status").
+ function show() {
+@@ -262,9 +273,11 @@ const say = (txt) => { lastKey = null; $("alert").textContent = ""; $("status").
  /* follows the newest line, unless the reader has scrolled up to look at an earlier one */
  const log = (t) => {
    const el = $("log"), atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
@@ -5477,7 +5958,7 @@ index 6e65819..5562225 100644
  let image = null, boot = null;
  const meta = /*META*/;
  /* the firmware's own steps around an install (its site's install_app script, or none): before(midi, ui) runs before
-@@ -309,6 +320,12 @@ window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault
+@@ -309,6 +322,12 @@ window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault
      image = logicalImage(pkg);
      say(`{{NAME}} ${meta.version}`);
      $("go").disabled = false;
@@ -5490,7 +5971,7 @@ index 6e65819..5562225 100644
    } catch (e) { sayK("loadfail", e.message); }
    /* m-bootloader: offered only when its package is here and is the one the site was made with */
    try {
-@@ -353,12 +370,115 @@ function confirmed(withBoot) {
+@@ -353,12 +372,147 @@ function confirmed(withBoot) {
    return new Promise((r) => d.addEventListener("close", () => r(d.returnValue === "go"), { once: true }));
  }
  
@@ -5509,10 +5990,10 @@ index 6e65819..5562225 100644
 +   session goes away, when a device of that session has gone from USB. The session ended before the device goes is
 +   fine, and a new one after it lists the new device. So: away from the page in the same moment as the last answer
 +   the device restarts on, and no MIDI until it has restarted. */
-+const SETTLE = 12000;                             /* the FM-1 restarting into the loader, before asking for MIDI */
-+function leaveFor(phase) {
++const SETTLE = 12000;                             /* the FM-1 restarting into the loader (3.3.0: or into the new firmware, or after m-bootloader), before asking for MIDI */
++function leaveFor(phase, boot) {
 +  log(`${phase}: leaving the page before the FM-1 restarts`);
-+  resumeSet({ phase, tries: 0, product: meta.product, t: Date.now(), log: $("log").textContent });
++  resumeSet({ phase, tries: 0, product: meta.product, t: Date.now(), log: $("log").textContent, boot: !!boot });
 +  if (!resumeGet()) return false;
 +  writing = false;                               /* (no "leave the page?" question) */
 +  if (navigator.sendBeacon) navigator.sendBeacon("../log", $("log").textContent);   /* (not a fetch: no waiting) */
@@ -5528,11 +6009,11 @@ index 6e65819..5562225 100644
 +  resumeSet(null);
 +  keepLog();
 +}
-+function reloadFor(phase, st) {
++function reloadFor(phase, st, boot) {
 +  const tries = (st ? st.tries : 0) + 1;
 +  if (tries > RELOADS) return false;
 +  log(`${phase}: reloading the page to see the FM-1 (${tries}/${RELOADS})`);
-+  resumeSet({ phase, tries, product: meta.product, t: Date.now(), log: $("log").textContent });
++  resumeSet({ phase, tries, product: meta.product, t: Date.now(), log: $("log").textContent, boot: !!boot });
 +  if (!resumeGet()) return false;
 +  writing = false;                               /* (no "leave the page?" question) */
 +  keepLog().finally(() => location.reload());    /* the log so far to the local server first (where it stalls) */
@@ -5543,11 +6024,39 @@ index 6e65819..5562225 100644
 +
 +/* the install as steps across reloads: "start" (the running firmware stages the loader), "loader" (it writes),
 +   "return" (the new firmware has started); "reload" = the page is going away and goes on after it */
-+async function goOn(up, img, product, step, sha256, st) {
++async function goOn(up, img, product, step, sha256, st, withBoot) {
 +  let phase = st ? st.phase : "start", left = false;
-+  const leaveAt = (next) => () => { left = leaveFor(next); };
++  const leaveAt = (next) => () => { left = leaveFor(next, withBoot); };
++  const again = (next) => reloadFor(next, st, withBoot);
 +  log(`${phase}: MIDI ports: ${ports(up.access)}`);
 +  keepLog();                                     /* (each step's log on the local server, also when it stalls) */
++  /* (3.3.0) with m-bootloader two more: "bootstart" (the new firmware has started: m-bootloader now) and "boot" (it is
++     written: the FM-1 restarts once more). In a page that stayed open Edge 159 on Windows missed the loader coming up
++     and that last restart (2026-12-22, a real FM-1: 6 installs of 7 with m-bootloader said "not found" or "did not
++     come back", the FM-1 fine) */
++  if (phase === "bootstart") {
++    const dev = await up.waitFor((id) => !IS_OTA(id), 6000);
++    if (!dev) {
++      if (again("bootstart")) return "reload";
++      throw fail("noreturn", "the device did not come back: power-cycle it");
++    }
++    await dev.link.close();
++    if (dev.id.text !== product) throw fail("mismatch", `installed, but the device reports ${dev.id.text}`, dev.id.text);
++    step("done", dev.id.text);
++    for (let i = 0; !boot && i < 100; i++) await sleep(100);   /* its package: fetched after the page's start */
++    if (!boot) throw new Error(`${product} is installed; the m-bootloader package did not load: reload the page and install again`);
++    return (await up.installBoot(boot, product, step, () => leaveFor("boot", true))) === "" ? "reload" : "bootdone";
++  }
++  if (phase === "boot") {
++    const back = await up.waitFor((id) => !IS_OTA(id), 6000);
++    if (!back) {
++      if (again("boot")) return "reload";
++      throw fail("noreturn", "the device did not come back: power-cycle it");
++    }
++    back.link.close();
++    step("bootdone", back.id.text);
++    return "bootdone";
++  }
 +  if (phase === "start") {
 +    try {
 +      await up.stage(img, product, step, sha256, leaveAt("loader"));
@@ -5569,13 +6078,16 @@ index 6e65819..5562225 100644
 +        back.link.close();
 +        if (back.id.text === product) { step("done", back.id.text); return "done"; }
 +      }
-+      if (reloadFor("loader", st)) return "reload";
++      if (again("loader")) return "reload";
++      /* (OGS 3.2.1) the old firmware back instead of the loader: refused before it started (m-bootloader 3.x "UPDATER REFUSED",
++         M-Code 2026-12-18) — nothing written; "update mode was not found" misled */
++      if (back) throw fail("refused", `the device restarted its old firmware (${back.id.text}) instead of the update loader: nothing was written`);
 +      throw fail("noloader", "the update loader did not appear. Replug the USB cable and press Install again: the device stays in update mode until it is finished.");
 +    }
-+    const s2 = await up.write(ota, img, step, leaveAt("done"));
++    const s2 = await up.write(ota, img, step, leaveAt(withBoot ? "bootstart" : "done"));
 +    if (left) return "reload";
 +    if (!s2.finished) {
-+      if (s2.lost && reloadFor("loader", st)) return "reload";
++      if (s2.lost && again("loader")) return "reload";
 +      throw fail(s2.lost ? "lost" : "stopped", `the loader ${s2.lost ? "was disconnected" : "stopped"} after ${s2.served} requests. Replug and press Install again to resume.`);
 +    }
 +    /* the loader asked for its last address: written and checked; it restarts into the new firmware by itself.
@@ -5590,7 +6102,7 @@ index 6e65819..5562225 100644
 +  if (!back) {
 +    const ota = await up.find(IS_OTA);           /* still the loader: it goes on writing after the reload */
 +    if (ota) ota.link.close();
-+    if (reloadFor(ota ? "loader" : "return", st)) return "reload";
++    if (again(ota ? "loader" : "return")) return "reload";
 +    throw fail("noreturn", "the device did not come back: power-cycle it");
 +  }
 +  back.link.close();
@@ -5600,9 +6112,10 @@ index 6e65819..5562225 100644
 +}
 +
 +async function run(img, product, isStock, sha256, st) {
-+  const withBoot = !st && !isStock && !!boot && $("mboot").checked;
++  const withBoot = st ? !!st.boot : !isStock && !!boot && $("mboot").checked;   /* (3.3.0) after a reload: as chosen */
 +  if (!st && !(await confirmed(withBoot))) return;
 +  if (st && st.phase === "loader") { sayK("loader"); await sleep(SETTLE); }
++  if (st && (st.phase === "bootstart" || st.phase === "boot")) { sayK(st.phase === "boot" ? "bootwrite" : "reboot"); await sleep(SETTLE); }
    let midi;
    try { midi = await navigator.requestMIDIAccess({ sysex: true }); }
 -  catch (e) { sayK("denied"); return; }
@@ -5610,7 +6123,7 @@ index 6e65819..5562225 100644
    let appState = null;
    if (APP && APP.before && !isStock) {
      try { appState = await APP.before(midi, appUi); }
-@@ -389,20 +509,35 @@ async function run(img, product, isStock, sha256) {
+@@ -389,20 +543,39 @@ async function run(img, product, isStock, sha256) {
        if (k === "bootstart" || k === "bootwrite") sayK(k);
        if (k === "bootdone") { $("bar").value = 100; sayK("bootdone"); }
      };
@@ -5628,16 +6141,20 @@ index 6e65819..5562225 100644
 -      await up.install(img, product, step, sha256);
 -      if (withBoot) await up.installBoot(boot, product, step);
 +    if (st) {                                     /* after a reload: where it was */
-+      $("bar").value = st.phase === "return" ? 99 : (CHECK / total) * 100;
-+      sayK(st.phase === "return" ? "reboot" : "loader");
++      const late = st.phase === "return" || st.phase === "bootstart" || st.phase === "boot";
++      $("bar").value = late ? 99 : (CHECK / total) * 100;
++      sayK(st.phase === "boot" ? "bootwrite" : late ? "reboot" : "loader");
 +    }
-+    if (!isStock && !withBoot && !APP) {          /* OG Synth: across reloads when it must */
-+      if ((await goOn(up, img, product, step, sha256, st)) === "reload") return;
++    if (!isStock && !APP) {                       /* OG Synth: across reloads when it must (3.3.0: with m-bootloader too) */
++      const r = await goOn(up, img, product, step, sha256, st, withBoot);
++      if (r === "reload") return;
++      /* done in this page (the FM-1 already back, or no storage for a reload): m-bootloader from here */
++      if (r === "done" && withBoot && (await up.installBoot(boot, product, step, () => leaveFor("boot", true))) === "") return;
        installed = true;
 +    } else {
 +      const ota = await up.find((id) => /^ota-/i.test(id.model));
 +      if (ota) {
-+        ota.link.close();
++        await ota.link.close();
 +        const done = await up.resume(img, step);
 +        if (done && withBoot) await up.installBoot(boot, product, step);
 +        else {
@@ -5659,7 +6176,7 @@ index 6e65819..5562225 100644
      }
    } catch (e) {
      if (isStock && e && e.code === "mismatch") { $("bar").value = 100; sayK("stockdone"); }   /* stock names itself its own way */
-@@ -410,6 +545,7 @@ async function run(img, product, isStock, sha256) {
+@@ -410,6 +583,7 @@ async function run(img, product, isStock, sha256) {
      else sayK("error", e && e.message);
      log(String(e && e.stack || e));
    }
@@ -5667,7 +6184,7 @@ index 6e65819..5562225 100644
    if (installed && APP && APP.after && !isStock) {
      try { await APP.after(midi, appUi, appState); }
      catch (e) { say(String(e && e.message || e)); log(String(e && e.stack || e)); }
-@@ -417,6 +553,7 @@ async function run(img, product, isStock, sha256) {
+@@ -417,6 +591,7 @@ async function run(img, product, isStock, sha256) {
    writing = false;
    $("go").disabled = !image;
    $("stockgo").disabled = !stock;

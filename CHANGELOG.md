@@ -1,5 +1,14 @@
 # Changelog
 
+## v3.3.0 — 2026-12-23
+Źródła MPL OG Synth 3.3.0 „Imager”: IMAGER (szerokość stereo, STEREOIZE, pasmo FROM / TO ze zboczami 12 / 24 dB), rezonator
+na dźwięk w perkusji, PERFORM 1 i 2 także w SOLO, karuzela silników w SOLO i MULTI, ALGO przewraca strony FX, licznik efektów
+MULTI x / 7, napis SOLO / MULTI wyłaniający się z czerni, oscyloskop bez skoków, mniej trzasków, światła klawiszy — zmiany głównie
+w części własnej, której tu nie ma; tu app.c (PERFORM 1 i 2 za łańcuchem w SOLO, okno OCT i światła, logo gaśnie razem ze światłem, napis SOLO / MULTI z czerni,
+obraz oscyloskopu / widma EQ / IMAGER-a, nazwy parametrów parami, kursor na pustej ścieżce MULTI, inf / NaN za limiterem), app.h (numer wersji),
+nowy app/ogs_nm.h (nazwy parametrów parami), app/fm1.toml, app/site/landing.md, app/web/backup.html, app/docs/MANUAL.md i łatki
+fm1-base / felucca-bsp. Pliki = tag v3.3.0 OG-Synth (app.c: komentarze bez nazw gałęzi, jak od 2.2.0).
+
 ## v3.2.0 — 2026-12-17
 Źródła MPL OG Synth 3.2.0 „Big WAVE”: WAVE z 36 nowymi typami filtra i 8 nowymi szumami, WARP 2 na próbkę, COARSE A / B, nowe
 gałki pod MORE, LFO / ENV -> gałki efektów, DRAW do 16 punktów, FILTER DRIVE do +24 dB, DRUM TUNE ±12, Manager .fxp w obie strony

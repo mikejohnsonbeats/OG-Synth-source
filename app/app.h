@@ -9,13 +9,15 @@
 #define APP_NAME "OG SYNTH"
 #define APP_INSTALL_AT "OGSYNTH.CC/INSTALL"   /* (3.1.0) ekran „THE INSTALL IS NOT COMPLETE” (fm1-base safe_main): gdzie zainstalować
                                               * jeszcze raz; warianty z własną stroną — swój adres albo bez */
-#define OGS_VERSION "3.2.0"   /* GLO > SYSTEM > INFO */
+#define OGS_VERSION "3.3.0"   /* GLO > SYSTEM > INFO; (2026-12-21, Mike: „wypuścimy wtedy wszystko jako wersję 3.3”) 3.2.1 nie wychodzi osobno */
 /* (2.1.2, miejsce −160 B) czułość klawiszy (fm1-base lib/touch.c, touch_config) liczy krzywą tą samą wspólną kopią fm_exp2f z ogs_fx.c
  * (-O2, app.c ogs_m_*) zamiast drugiej, wklejonej — ta sama funkcja, ta sama arytmetyka */
 float ogs_m_exp2f(float x);
 #define TOUCH_EXP2F ogs_m_exp2f
 #define APP_SPLASH_RGB RGB(255, 154, 31)       /* #FF9A1F, pomarańczowy OG Deck */
 #define APP_SPLASH                       /* ekran startowy: logo OG Synth (app_splash, app.c) */
+#define APP_SPLASH_STEP                  /* (3.2.1) logo z czerni przy włączeniu: krok jasności (app_splash_step, ogs_app_10.c) */
+void app_splash_step(uint32_t left);     /* left: ms do app_ui_init (~0u: jeszcze wczytywanie; 0: pełna jasność od razu) */
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms at 44.1 kHz */
 #define FM1B_UAC_RING_POOL 1             /* (3.1.0) USB AUDIO (GLO > AUDIO): pierścień ratunkowy, stan i bufor pakietu w pool (RAM pełny) */
 #define APP_CANVAS_PX (240u * 182u)      /* strony i okna: 182 wiersze (bez podpowiedzi w dolnym pasku poza HOME) */
@@ -69,8 +71,9 @@ enum { OBJ_SETTINGS, OBJ_PANEL, OBJ_BLE, OBJ_GLOBAL, OBJ_USER0, OBJ_USER1, OBJ_F
  * wyspa 11 na LFO / ENV -> efekty) dziesiąta, jedenasta i dwunasta, wyspy 9 (0xBE000), 10 (0xBC000) i 11 (0xBA000), to koniec
  * miejsca USER 3 (ogs_wt.c WTU_ISL, WTU_ISL0, WTU_ISL1; bez obiektu); (3.2.0, DRAW 16 i FILTER DRIVE: Mike 2026-12-16
  * „Sektory zapasowe”) trzynasta, wyspa 12 (0xC9000), to połówka B pary FXX i połówka A pary FXP2 — dwa z czterech dawnych
- * sektorów zapasowych (dom FXP2 = B, 0xCB000: loader przenosi tam kopię przed wgraniem wyspy); razem 104 KiB danych i kodu tylko
- * do odczytu, wgrywa je loader z paczki firmware: fm1.toml resources.
+ * sektorów zapasowych (dom FXP2 = B, 0xCB000: loader przenosi tam kopię przed wgraniem wyspy); (3.3.0: Mike 2026-12-21 „Reszta
+ * USER WAVE 3”) czternasta, wyspa 13 (0xB8000), to reszta miejsca USER 3 (ogs_wt.c WTU_ISL2; bez obiektu: miejsca już nie ma);
+ * razem 112 KiB danych i kodu tylko do odczytu, wgrywa je loader z paczki firmware: fm1.toml resources.
  * Pary MTX i MAC zaczynają się od nieparzystych sektorów: loader liczy dom z miejsca sektora w wyspie, nie s ^ 0x1000. Efekty (FXP,
  * FXP2, FXX) i GLO zapisują się często: dom FXP, FXX i GLO = A, FXP2 = B (wyspa 12); połówki B FXP i GLO to wspólne sektory
  * zapasowe (APP_STORE_SPARE; do wyspy 12 cztery: także 0xC9000 i 0xCB000), z których na chwilę korzystają pozostałe; po zapisie obiekt wraca do domu (plat_store_tidy: w ciszy, przy starcie, przed aktualizacją), więc

@@ -282,9 +282,18 @@ const PB = (() => {
 
   // the first MIDI port pair that answers as an FM-1 (ports named after the firmware first); a Link from makeLink(input, output)
   const NAME_RE = new RegExp(NAME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  // (OGS 3.2.1) or the firmware's name read wrong (fm1ota.js fm1Port: before OGS 3.2.1 the FM-1 sent 1-3 wrong bytes in
+  // 1.5-2 % of its names on a hub shared with a device that streams): the same length with up to 2 characters off
+  const near = (s) => {
+    const n = (s || "").replace(/^\d+-\s*|\s+\d+$/g, "").toLowerCase(), k = NAME.toLowerCase();
+    if (n.length !== k.length) return n.length >= 4 && n.length < k.length && k.startsWith(n);
+    let d = 0;
+    for (let i = 0; i < k.length; i++) d += n[i] !== k[i];
+    return d <= 2;
+  };
   async function find(access, makeLink) {
     const ins = [...access.inputs.values()].filter((p) => p.state !== "disconnected" &&
-      (NAME_RE.test(p.name || "") || /fm-?1|felucca|composite|sinco|usb-midi/i.test(p.name || "")));   // never probe other gear
+      (NAME_RE.test(p.name || "") || near(p.name) || /fm-?1|felucca|composite|sinco|usb-midi/i.test(p.name || "")));   // never probe other gear
     ins.sort((a, b) => NAME_RE.test(b.name) - NAME_RE.test(a.name));
     const outs = [...access.outputs.values()];
     const base = (s) => (s || "").replace(/\s+\d+$/, "");
@@ -397,6 +406,9 @@ const PB = (() => {
 // FM1 zgłasza je puste i ich nie zapisuje, tablica w USER 3 ma do 15 ramek. Kopia ze starszego OG Synth z dłuższą tablicą w USER 3,
 // przywracana na FM1 z 3.2.0 albo nowszym (tożsamość pakietu): 15 ramek równo z całej, bajt w bajt jak loader przy aktualizacji (bsp
 // ldr_u3); sampel z USER 1 / 2, który sięga USER 3, zostaje jak jest (FM1 gra go do końca miejsca).
+// (3.3.0, Mike 2026-12-21 „Reszta USER WAVE 3”) od 3.3.0 całe miejsce USER 3 (sektory 29-36) to kod firmware (wyspy 13, 11, 10 i 9):
+// FM1 zgłasza je puste i nic w nich nie zapisuje (odpowiada „zapisany”) — tablica albo sampel z USER 3 w kopii nie wraca, sampel z
+// USER 1 / 2, który tam sięgał, gra do końca USER 2. Przerzedzanie zostaje dla FM1 z 3.2.x.
 const EXTRAS = [(() => {
   const N = 54, SEC = 4096, HDR = [0xF0, 0x7D, 0x4F, 0x47, 0x53];
   const fnv = (b) => { let h = 0x811C9DC5; for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 16777619) >>> 0; return h; };

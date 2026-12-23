@@ -3,7 +3,7 @@
 #include "ogs_app_01.c"
 typedef struct {
     uint32_t magic;
-    int8_t octave;                       /* -3 .. +3 (v0.21; do v0.20: -2 .. +2) */
+    int8_t octave;                       /* -4 .. +4 ((3.2.1); v0.21: -3 .. +3; do v0.20: -2 .. +2) */
     uint8_t eng;                         /* bieżący silnik */
     uint8_t rsv[2];                      /* [0] numeracja presetów (18; od 1.6.0 nieczytana), (2.0.1) 19: [1] = DRUM TUNE (DTUNE) */
     uint16_t preset[NENG_S];             /* ostatnio wczytany preset każdego silnika (nazwa na ekranie) */
@@ -25,6 +25,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     uint32_t i, done = 0, w = scope_w;
     int sc = scope_on && !mt_void && !SC_FRZ, eq = glob.g[G_SPKEQ], fading, want;   /* (SC_FRZ: testy symulatora, FM1 0) */
     const int sco = sc && (!mt_on || scope_tap == 2u);   /* (2.3, R1 a) widmo z wyjścia: SOLO, w MULTI strona EQ w MASTER */
+    const uint32_t st = (uint32_t)(sc && scope_st);   /* (3.3.0) strona IMAGER: L, P na zmianę (scope_tap_put: scope_sb) */
     float pk = 0.0f;
     const uint32_t bt0 = plat_ticks24();     /* (2.0.0) czas bloku: ogs_blk_t (koniec funkcji) */
 #if OGS_PERF
@@ -37,6 +38,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     xclk_blk(bt0);                           /* (runda 4) przerwy wg zegara (build pomiarowy, symulator) */
 #endif
     ogs_bt0 = bt0;                           /* (2.1.0) termin nowych nut WAVE (ogs_wt.c wt_dl) */
+    scope_sb = (uint8_t)st;                  /* (3.3.0) tryb bufora w tym bloku (scope_tap_put) */
     ogs_elast = ogs_elast_now;               /* (2.1.0) WAVE / PHASE mogły ściąć unison w poprzednim bloku (ogs_engine.h) */
     ogs_elast_now = 0;
     ogs_multi = ogs_wt_lin = mt_on;          /* (2.3) WAVE w MULTI liniowo jak 2.2.0 (ogs_wt_dsp.c JW_ON) */
@@ -195,12 +197,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             if (sco)
                 ;                            /* (2.3, R1 a) strona EQ w MASTER: widmo z wyjścia (niżej) */
             else if (sc && mt_silent(bl, br, c))   /* (2.2.0) wybrana cicha: (int16) 0 bez liczenia */
-                for (i = 0; i < c; i++)
+                for (i = 0; i < c << st; i++)
                     scope[w++ & (SC_LEN - 1u)] = 0;
             else if (sc)                     /* (v0.90, decyzja użytkownika 2026-11-03) oscyloskop: sama wybrana ścieżka (było: cały
                                               * miks, „wariował”, gdy ona milczy), przed głośnością i efektami */
-                for (i = 0; i < c; i++)
-                    scope[w++ & (SC_LEN - 1u)] = (int16_t)(fm_clampf((bl[i] + br[i]) * 0.5f, -1.0f, 1.0f) * 32767.0f);
+                for (i = 0; i < c; i++) {
+                    if (st) {                /* (3.3.0) strona IMAGER: L, P */
+                        scope[w++ & (SC_LEN - 1u)] = (int16_t)(fm_clampf(bl[i], -1.0f, 1.0f) * 16383.0f);
+                        scope[w++ & (SC_LEN - 1u)] = (int16_t)(fm_clampf(br[i], -1.0f, 1.0f) * 16383.0f);
+                    } else {
+                        scope[w++ & (SC_LEN - 1u)] = (int16_t)(fm_clampf((bl[i] + br[i]) * 0.5f, -1.0f, 1.0f) * 32767.0f);
+                    }
+                }
             mt_mix(bl, br, c);
 #if OGS_BLKPROF
             bp_mark(2);
@@ -234,15 +242,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
             const uint8_t *xx = fx_xplay(), *const cx = fx_cxplay();
             ogs_fx_cx = cx;                      /* (2.1.0) kopie: ich gałki ponad 8 i SYNC */
             ogs_fx_csync = fx_csplay();
-            if (fxm_solo(&fp)) {
+            if (fxm_solo_q(&fp, ch)) {           /* (3.3, CPU SOLO) bez przejścia sam plan WAVE jak w 3.2.1 (fxm_solo_q, ogs_app_05.c) */
                 ogs_fx_mview(&fp, ch, xx, cx, -1);
                 ch = fp.s;
                 xx = fp.x;
                 if (cx)
                     ogs_fx_cx = fp.c;
             }
-            ogs_fx_render(ch, xx, bl, br, c);   /* efekty globalne za silnikiem; (v0.74) bez PERFORM */
+            ogs_fx_render(ch, xx, bl, br, c);   /* efekty globalne za silnikiem */
             ogs_fx_cx = cx;                      /* (3.2.0) (widok był na stosie) */
+            ogs_perf_solo(bl, br, c);            /* (3.3, Mike 2026-12-22) PERFORM 1 i 2 także w SOLO (v0.74-3.2: tylko MULTI): za łańcuchem,
+                                                  * ten sam kod co w MULTI; pamięć z reszty puli (pf_place), PERFORM OFF: bez historii,
+                                                  * wejście bit w bit; (3.3, CPU SOLO) w spoczynku bez liczenia (ogs_perf2.c) */
         }
         if (OUT_NEW)                         /* (1.7.1, użytkownik 2026-11-10: „chcę mieć jak najczystsze brzmienie naszych silników”)
                                               * wszystkie silniki, SOLO i MULTI (za MASTER): limiter -2 dB z wyprzedzeniem, za nim
@@ -269,6 +280,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 br[i] += eq_g * (yr - br[i]);
             }
         }
+#ifdef PLAT_WEB
+        for (i = 0; i < c; i++)              /* (3.3, testy) inf / NaN za limiterem (metronom, SPEAKER EQ; błąd 7 tools/v220_path_fuzz_faults):
+                                              * licznik ogs_nfc jak przy limiterach (ogs_fx.h); dźwięk bez zmian, FM1 bez kodu */
+            if (!(fm_fabsf(bl[i]) <= 3.0e38f && fm_fabsf(br[i]) <= 3.0e38f))
+                ogs_fx_nfc++;
+#endif
         {
             float mu = mute_g, ms = mute_req ? -1.0f / MUTE_N : 1.0f / MUTE_N;
             const int still = OUT_NEW && mu >= 1.0f && ms >= 0.0f && mt_xg >= 1.0f && mt_xs >= 0.0f
@@ -298,8 +315,11 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
                 }
                 lr[2 * (done + i)] = (int32_t)(l * m);
                 lr[2 * (done + i) + 1] = (int32_t)(r * m);
-                if (sco)
-                    scope[w++ & (SC_LEN - 1u)] = (int16_t)((l + r) * 16383.0f);
+                if (sco) {
+                    if (st)                  /* (3.3.0) strona IMAGER: L, P */
+                        scope[w++ & (SC_LEN - 1u)] = (int16_t)(l * 16383.0f);
+                    scope[w++ & (SC_LEN - 1u)] = (int16_t)((st ? r : l + r) * 16383.0f);
+                }
             }
             mute_g = mu;
         }
@@ -331,13 +351,12 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
 }
 #include "ogs_app_03.c"
-static void text_cat(char *d, const char *s)
+static __attribute__((noinline)) void text_cat(char *d, const char *s)   /* (3.3.0, napisy parami) s z NMX rozkodowany (nmx_cpy); bez
+                                                  * wklejania jak text_cpy */
 {
     while (*d)
         d++;
-    while (*s)
-        *d++ = *s++;
-    *d = 0;
+    nmx_cpy(d, s, ~0u);
 }
 #include "ogs_app_04.c"
 static void int_text(int32_t v, char *b, int plus)
@@ -426,7 +445,7 @@ static struct {
     uint8_t home_hold;                   /* (v0.86) HOME trzymany na głównym ekranie: po chwili SOLO / MULTI */
     uint32_t home_at;
     uint32_t mode_until;                 /* (v0.86) do kiedy napis SOLO / MULTI po zmianie trybu (0: nie ma) */
-    uint8_t mtl_cur, mtl_top;            /* (v0.86) lista silników ścieżki: kursor, pierwszy widoczny wiersz */
+    uint8_t mtl_cur;                     /* (v0.86) lista silników ścieżki: kursor ((3.3) karuzela: bez przewijania) */
     uint8_t scn_cur;                     /* (v0.86) lista scen: kursor */
     int32_t scn_back;                    /* lista scen: skąd przyszliśmy */
     uint32_t input_at;                   /* ostatni dotyk panelu (GLO SCREEN OFF) */
@@ -487,13 +506,15 @@ static struct {
     uint8_t sqn_row;                     /* karta nuty: wiersz */
     uint8_t st_on;                       /* klawisze wpisują (pusty krok albo REC) do puszczenia wszystkich */
     uint8_t sq_zv, sq_zh;                /* NOTES: zoom w pionie (SEL + K1: ile rzędów), w poziomie (SEL + K2: takty) */
-    uint8_t cp_k, cp_yes;                /* (v0.92) kopia dźwięku: klawisz trzymany z SEL (+ 1), wybór TAK */
+    uint8_t cp_k;                        /* (v0.92) kopia dźwięku: klawisz trzymany z SEL (+ 1); (3.2.1) bez wyboru TAK / NIE */
     int8_t cp_a, cp_b, cp_back;          /* skąd, dokąd (dźwięk), strona sprzed okna */
     uint8_t redraw_roll;                 /* odtwarzanie: tylko piano roll (bez paska i chipów: mniej przesyłania) */
     uint8_t redraw;
     int8_t sq_bk, rc_bk;                 /* (2.3, R15) ustawienia SEQ: skąd weszliśmy do PATTERN / SONG (V_SEQ: sekwencer); RECORD przez REC
                                           * trzymany: strona sprzed REC (V_SEQ: rc_pg) */
     uint8_t rc_pg, rc_on;                /* (2.3, R15) strona SEQ sprzed REC; 1: wizyta z REC trzymanego (HOME wraca na rc_bk / rc_pg) */
+    uint8_t oct_sel;                     /* (3.2.1, pkt 4) 1: po OCT- / OCT+ SELECT wybiera oktawę (perkusja: DRUM TUNE), póki OCT
+                                          * trzymany albo widać napis OCTAVE; inny przycisk albo gałka zamyka */
 } ui;                                     /* (1.8.0, miejsce) bez inicjatora: .bss zamiast .data; pola niezerowe: ui_boot() */
 _Static_assert(__builtin_offsetof(__typeof__(ui), st_mine) == __builtin_offsetof(__typeof__(ui), st_added) + 4u, "ui.sq_k3v, sq_s0: RAM +0");
 _Static_assert(__builtin_offsetof(__typeof__(ui), sq_moved) == __builtin_offsetof(__typeof__(ui), sq_len) + 4u, "ui.sq_s1: RAM +0");
@@ -509,14 +530,10 @@ static __attribute__((noinline)) void knob_lit(int32_t k)   /* (2.2.0, miejsce) 
 #include "ogs_app_06.c"
 OGS_UI void app_say(const char *a, const char *b)
 {
-    uint32_t i;
     char t[48];
-    for (i = 0; i < 23u && a && a[i]; i++)
-        ui.msg[0][i] = a[i];
-    ui.msg[0][i] = 0;
-    for (i = 0; i < 23u && b && b[i]; i++)
-        ui.msg[1][i] = b[i];
-    ui.msg[1][i] = 0;
+    nmx_cpy(ui.msg[0], a ? a : "", 23u);         /* (3.3.0, napisy parami) najwyżej 23 znaki jak dotąd; a / b z NMX rozkodowane; 0 =
+                                                  * pusty jak dotąd (tu, nie w nmx_cpy: kompilator widzi a / b tak jak przed NMX) */
+    nmx_cpy(ui.msg[1], b ? b : "", 23u);
     ui.msg_until = plat_ms() + 1300u;
     ui_redraw();
     if (ann_on()) {
@@ -535,7 +552,7 @@ OGS_UI static void input(void)
                                               * trakcie nie zostawia wiszącej nuty ani nuty w ARP); (2.2.0) bit 7: MIDI OUT już wyłączona */
     static uint8_t kch;                      /* (2.2.0, przeglądy 4; sprzed zmiany) kanał MIDI OUT z poprzedniej klatki */
     uint32_t keys, btn = plat_buttons(), k, avail = 0, shown, pr = 0, gk, kdn, kup, bdn, bup;
-    int sel_shown;
+    int sel_shown, kvo;
     uint32_t chan = mt_ui() ? mt_ch(glob.g[G_MTFOC])   /* (v0.66.1) MULTI: MIDI OUT na kanale wybranej ścieżki (v1.0.1: z GLO) */
                   : glob.g[G_MIDICH] ? ((uint32_t)glob.g[G_MIDICH] - 1u) & 15u : 0u;   /* (2.1.0) MPE: kanał 1 */
     int32_t e;
@@ -568,6 +585,7 @@ OGS_UI static void input(void)
     bup = ui.btn & ~btn;
     if (mt_ui() && ui.page != V_HOME && ui.page != V_ENGP && ui.page != V_MTL && ui.page != V_SCN)   /* (v0.85) poza głównym ekranem i oknami: kursor na wybranej (strony jej silnika) */
         mt_cur = (uint8_t)glob.g[G_MTFOC];
+    kvo = mt_ui() && glob.g[G_MT0 + mt_cur] >= NENG;   /* (3.2.1, pkt 2) kursor na pustej ścieżce (przerwanie: ly_sync) */
     ctl.dsemi = (int8_t)(DTUNE + glob.g[G_TRANSP]);   /* (v0.56) perkusja: przestrojenie; (2.0.1) DRUM TUNE, nie oktawa klawiatury */
     if (mt_ui() && glob.g[G_MTFOC] >= 1 && glob.g[G_MTSYN] != glob.g[G_MTFOC]) {   /* (v0.66.2) SEQ w SOLO: ta ścieżka */
         glob.g[G_MTSYN] = glob.g[G_MTFOC];
@@ -659,11 +677,12 @@ OGS_UI static void input(void)
             }
             ui.sel_used = 1;
         }
-        if ((ui.pf_hold || ui.page == V_PERF) && mt_ui() && (kdn & bit)) {   /* (v0.47) FX trzymany + klawisz:
-                                                                          * PERFORM, bez nuty; (v0.74) tylko w MULTI; (1.8.0) na ekranie
-                                                                          * PERFORM klawisze zawsze = efekty (też bez FX: otwarty, P73) */
+        if ((ui.pf_hold || ui.page == V_PERF) && (kdn & bit)) {   /* (v0.47) FX trzymany + klawisz: PERFORM, bez nuty; (1.8.0) na
+                                                                 * ekranie PERFORM klawisze zawsze = efekty (też bez FX: otwarty, P73);
+                                                                 * (3.3) SOLO i MULTI (v0.74-3.2: tylko MULTI) */
             eaten |= bit;
-            pf_key(k, 1);
+            if (!pf_cpu())                   /* (3.3) SOLO: łańcuch zostawia za mało mocy (PERFORM 1 i 2: CPU LIMIT, klawisz nic) */
+                pf_key(k, 1);
             continue;
         }
         if (((ui.pf_keys | ui.cv_held | ui.p2_keys) & bit) && !(keys & bit))   /* puszczony klawisz PERFORM (FX już może być puszczony) */
@@ -688,8 +707,9 @@ OGS_UI static void input(void)
             continue;
         }
         if (ENG_GRP[set.eng] == EG_DRUM && !rk_on() && (kdn & bit) && !sel_keys_own()
-            && (ui.sel_hold || ui.page >= V_HOME)) {   /* perkusja: SEL trzymany + biały klawisz = wybór dźwięku bez grania;
-                                                          * (v0.90, decyzja użytkownika 2026-11-03) napis też przy graniu (HOME, strony) */
+            && (ui.sel_hold || ui.page >= V_HOME) && !kvo) {   /* perkusja: SEL trzymany + biały klawisz = wybór dźwięku bez grania;
+                                                          * (v0.90, decyzja użytkownika 2026-11-03) napis też przy graniu (HOME, strony);
+                                                          * (3.2.1, pkt 2) nie przy kursorze na pustej ścieżce (klawisze nie grają wybranej) */
             int32_t L = set.eng == ENG_MORPH ? mp_select(note) : set.eng == ENG_DUAL ? du_select(note) : dm_select(note);
             if (L >= 0) {
                 char t[12];
@@ -787,6 +807,11 @@ OGS_UI static void input(void)
             ui_redraw();
         }
     }
+    if (ui.oct_sel && ((bdn & ~((1u << B_OCTUP) | (1u << B_OCTDN)))   /* (3.2.1, pkt 4) okno OCT: inny przycisk albo koniec napisu */
+                       || (!(btn & ((1u << B_OCTUP) | (1u << B_OCTDN))) && plat_ms() >= ui.msg_until))) {
+        ui.oct_sel = 0;
+        ui_redraw();
+    }
     for (k = 0; k < NB; k++) {
         uint32_t bit = 1u << k;
         if (!(bdn & bit) || k == B_SEL)
@@ -801,10 +826,12 @@ OGS_UI static void input(void)
             } else if (ui.page == V_PERF) {  /* (v0.91) PERFORM: bank EFFECTS / CURVES; (2.3, C6) PERFORM 2: nic */
                 if (!P2_PAGE()) {
                     ui.pf_bank ^= 1u;
-                    app_say("PERFORM", ui.pf_bank ? "CURVES" : "EFFECTS");
+                    app_say("PERFORM 1", ui.pf_bank ? "CURVES" : "EFFECTS");
                 }
-            } else {
-                octave_step(k == B_OCTUP ? 1 : -1);
+            } else {                         /* (3.2.1, pkt 4) i okno: SELECT wybiera dalej; na końcu zakresu też napis */
+                if (!octave_step(k == B_OCTUP ? 1 : -1))
+                    octave_say();
+                ui.oct_sel = 1;
             }
             break;
         case B_SAVE:                         /* (2.1.2, P102) SEL + SAVE na HOME / stronie silnika: LAB */
@@ -853,14 +880,10 @@ OGS_UI static void input(void)
                 || ui.page == V_NOTE || ui.page == V_LRN)
                 go_glo();
             break;
-        case B_FX:                           /* (v0.47) krótko: przy puszczeniu, trzymany: PERFORM; (v0.74) PERFORM tylko w MULTI —
-                                              * w SOLO FX od razu (RACK: FX + klawisz = MUTE, dalej przy puszczeniu) */
+        case B_FX:                           /* (v0.47) krótko: przy puszczeniu, trzymany: PERFORM; (3.3, Mike 2026-12-22: „jak w MULTI”)
+                                              * także w SOLO (v0.74-3.2: w SOLO FX od razu); RACK: FX + klawisz = MUTE, FX przy puszczeniu */
             if (ui.page == V_FX || ui.page >= V_GLO || ui.page == V_SEQ || ui.page == V_ARP || ui.page == V_PERF) {   /* (1.8.0)
                                                                      * PERFORM, który został otwarty: FX krótko = wyjście (app_frame) */
-                if (!mt_ui() && !rk_on()) {
-                    fx_press();
-                    break;
-                }
                 ui.pf_hold = 1;
                 ui.pf_used = 0;
                 ui.pf_at = plat_ms();
@@ -921,6 +944,16 @@ OGS_UI static void input(void)
             ui.home_used = 1;
         if (ui.gest)                             /* (v0.86) LFO / ENV / EDIT + gałka: puszczenie bez przejścia do sekcji */
             ui.gest_used = 1;
+        if (ui.oct_sel && k != EN_SELECT) {  /* (3.2.1, pkt 4) okno OCT: inna gałka zamyka (i robi swoje) */
+            ui.oct_sel = 0;
+            ui_redraw();
+        }
+        if (k == EN_SELECT && ui.oct_sel) {  /* (3.2.1, pkt 4, Mike 2026-12-18: „po naciśnięciu oct +/- można było dodatkowo wybierać
+                                              * oktawę pokrętłem select”) oktawa (perkusja: DRUM TUNE) krokiem SELECT, napis zostaje */
+            if (!octave_step(e))
+                octave_say();
+            continue;
+        }
         if (k == EN_SELECT) {                /* strony w sekcji; z HOME wszystkie */
             if (ui.page == V_HOME && mt_ui() && !ui.gest) {   /* (v0.64.2) MULTI: SELECT na HOME = ścieżka (decyzja
                                                                * użytkownika 2026-10-29; strony: EDIT / ENV / LFO) */
@@ -1016,12 +1049,8 @@ OGS_UI static void input(void)
                 glo_select(e);
                 continue;
             }
-            if (ui.page == V_CPY) {          /* (v0.92) kopia dźwięku: TAK / NIE */
-                if (e & 1)
-                    ui.cp_yes ^= 1u;
-                ui_redraw();
+            if (ui.page == V_CPY)            /* (v0.92) kopia dźwięku; (3.2.1) SELECT nic (było TAK / NIE): SEL kopiuje, HOME anuluje */
                 continue;
-            }
             if (ui.page == V_RESET) {        /* FACTORY RESET: co (przed potwierdzeniem) */
                 if (!ui.reset_sure)
                     ui.reset_opt = (uint8_t)((ui.reset_opt + e % 3 + 3) % 3);
@@ -1077,8 +1106,9 @@ OGS_UI static void input(void)
                 ui.home_used = 1;
             preset_turn(e, (btn >> B_HOME & 1u) != 0u);
         } else if (k == EN_ALGO) {
-            if (ui.page == V_FX)             /* FX: ALGO wybiera efekt do slotu */
-                fx_pick(e);
+            if (ui.page == V_FX)             /* FX: (3.3, Mike 2026-12-22) ALGO = strony jak FX (w prawo dalej, w lewo wstecz, w kółko);
+                                              * efekt do slotu tylko z listy (HOLD SEL) — było: ALGO wybierał efekt */
+                fx_algo(e);
             else if (ui.page == V_FXL)       /* lista efektów: ALGO po grupach (v0.55) */
                 fxl_group(e);
             else if (ui.page == V_MTL)       /* (v0.86) lista silników: ALGO po grupach */
@@ -1200,31 +1230,43 @@ OGS_UI static void input(void)
         if (ui.sel_hold && sq_sel_trk() && plat_ms() - ui.sel_at >= SEL_SHOW_MS)   /* (v0.90) SEL trzymany w SEQ (MULTI): wybrana ścieżka pełnym
                                                   * ((3.0.0, R16) edytowana, też bez silnika) */
             lit |= 1u << LABEL_KEY[K_OP1 + sq_utrk()];
-        if (arp_lay())                           /* (1.8.0, P77) ARP trzymany: OP1-4 ścieżek z silnikiem (KEYS LAYER ON: pełnym) */
+        if (arp_lay()) {                         /* (1.8.0, P77) ARP trzymany: OP1-4 ścieżek z silnikiem (KEYS LAYER ON: pełnym); (3.2.1, pkt 1)
+                                                  * warstwy ścieżki pod kursorem, ona sama pełnym (gra z klawiszy) */
+            const int32_t kc = mt_at_cur();
+            const uint32_t L = LY_OF(kc) | 1u << kc;
             for (k = 0; k < MT_N; k++)
                 if (glob.g[G_MT0 + k] < NENG)
-                    *(MT_LAY(k) ? &lit : &shown) |= 1u << LABEL_KEY[K_OP1 + k];
+                    *(L >> k & 1u ? &lit : &shown) |= 1u << LABEL_KEY[K_OP1 + k];
+        }
         int gl = glob.g[G_LIGHTS], kl = glob.g[G_KEYL];
-        uint32_t bl = btn
-                    | (oct_shown() > 0 ? 1u << B_OCTUP : oct_shown() < 0 ? 1u << B_OCTDN : 0u)   /* oktawa poza 0 (perkusja: DRUM TUNE) */
-                    | (ui.page == V_HOME || ui.page == V_ALLP || ui.page == V_ENGP ? 1u << B_HOME
+        /* (3.2.1, pkt 4, Mike 2026-12-18; 2026-12-21 na FM1, trzecia uwaga: „tylko 1 oktawa niech będzie na 2gim poziomie, a wszystkie
+         * pozostałe na 3cim”) diody OCT: oktawa 0 = obie ciemne; dalej przycisk kierunku: ±1 średnio, ±2 .. ±4 pełnym, bez migania; obie
+         * strony tak samo. Było: (druga uwaga: „wywalmy miganie”) ±1 i ±2 średnio, ±3 i ±4 pełnym; (pierwsza) ±1 średnio, ±2 pełnym,
+         * ±3 / ±4 migały co 800 / 400 ms; przed nią ±1 poświata, ±2 średnio, ±3 pełnym, ±4 co 250 ms. Perkusja (DRUM TUNE, półtony): poza
+         * 0 pełnym jak dotąd */
+        const int32_t ov = oct_shown(), oa = ov < 0 ? -ov : ov;
+        const uint32_t ob = ov > 0 ? 1u << B_OCTUP : ov < 0 ? 1u << B_OCTDN : 0u, octb = (1u << B_OCTUP) | (1u << B_OCTDN);
+        const int dro = ENG_GRP[set.eng] == EG_DRUM;
+        const uint32_t olit = dro || oa >= 2 ? ob : 0u;
+        const uint32_t omid = !dro && oa == 1 ? ob : 0u;
+        /* (3.3, Mike 2026-12-21) przycisk strony pb pełnym (EDIT / ENV / LFO też bez MORE: „od teraz będziemy mogli to wyczytać jedynie
+         * z ekranu”); LAB: SAVE (było HOME); ustawienia ARP: ARP; SEL / HOME i miganie: led_conf */
+        const uint32_t pb = (ui.page == V_HOME || ui.page == V_ALLP || ui.page == V_ENGP ? 1u << B_HOME
                        : ui.page == V_GLO || ui.page == V_INFO || ui.page == V_RESET || ui.page == V_NOTE || ui.page == V_LRN ? 1u << B_GLO
                        : ui.page == V_FX || ui.page == V_FXL || ui.page == V_PERF ? 1u << B_FX
                        : ui.page == V_SCN ? 1u << B_HOME
-                       : ui.page == V_SEQ || ui.page == V_SQT || ui.page == V_SQN ? 1u << B_SEQ : ui.page == V_ARP ? 0u
-                       : ui.page == V_IMPORT ? 1u << B_SEL : ui.page == V_SAVE || ui.page == V_NAME ? 1u << B_SAVE
+                       : ui.page == V_SEQ || ui.page == V_SQT || ui.page == V_SQN ? 1u << B_SEQ : ui.page == V_ARP ? 1u << B_ARP
+                       : ui.page == V_IMPORT ? 1u << B_SEL
+                       : ui.page == V_SAVE || ui.page == V_NAME || ui.page == V_LAB ? 1u << B_SAVE
                        : ui.page == V_MOD ? 1u << ui.mod_btn
                        : ui.page <= V_SAVE ? 1u << B_HOME
-                       : 1u << LED[page_group(ui.page)]);
-        uint32_t kb = (kl == 3 ? 0u : keys & ~avail) | lit | (ui.page == V_PERF ? ui.pf_keys | ui.pf_lat : 0u), kd = 0, secmid = 0, kmid = 0;
+                       : 1u << LED[page_group(ui.page)]), lc = led_conf(pb);
+        uint32_t bl = btn
+                    | olit                   /* oktawa poza 0 (perkusja: DRUM TUNE) */
+                    | pb;
+        uint32_t kb = (kl == 3 ? 0u : keys & ~avail) | lit | (ui.page == V_PERF ? ui.pf_keys | ui.pf_lat : 0u), kd = 0, kmid = 0;
         if (ui.pf_lat)                           /* (v0.47) zatrzaśnięty efekt PERFORM gra: FX świeci */
             bl |= 1u << B_FX;
-        if (sel_usable())                        /* SEL świeci pełnym światłem tam, gdzie coś przełącza */
-            bl |= 1u << B_SEL;
-        if (ui.page >= 0 && !has_more(ui.page)) {   /* przycisk sekcji: pełny = jest MORE, przygaszony = brak */
-            secmid = (1u << LED[page_group(ui.page)]) & ~btn;
-            bl &= ~secmid;
-        }
         if (sq.play)                             /* SEQ gra: PLAY (zielony); REC: nagrywanie */
             bl |= 1u << B_PLAY;
         if (sq.rec)
@@ -1266,11 +1308,14 @@ OGS_UI static void input(void)
             kmid |= sq_led_mid;
             kd &= ~(sq_led_full | sq_led_mid);
         }
+        bl = (bl | (lc & 0xFFFFu)) & (~(lc >> 16) | btn);   /* (3.3) led_conf: SEL / HOME pełnym; średnio (fxon niżej) SEL i półtakt
+                                                          * migania (wciśnięty pełnym) */
         {                                        /* jak plat_leds: PLAY świeci i przygasa swoją zieloną diodą */
             uint32_t play = 1u << B_PLAY, db = gl ? ((1u << NB) - 1u) & ~bl : 0u;
+            db &= ~octb;                         /* (3.2.1) OCT bez poświaty (0 ciemne; ±1 średnio niżej, też przy GLO LIGHTS OFF) */
             bl = (bl & ~play) | (bl & play ? LED_PLAY_GREEN : 0u);
             db = (db & ~play) | (db & play ? LED_PLAY_GREEN : 0u);
-            plat_lights(bl, kb, db, kd & ~kb, gl ? gl : kd ? 1 : 0);
+            plat_lights(bl, kb, db, kd & ~kb, gl ? gl : kd || db ? 1 : 0);
         }
         {                                        /* FX przygaszony jaśniej, gdy któryś efekt gra */
             const fx_slot_t *fc = fxc.cur[set.eng];
@@ -1284,7 +1329,7 @@ OGS_UI static void input(void)
             if (ui.page == V_SEQ || ui.page == V_SQT || ui.page == V_SQN ? sqp_dirty || sqg_dirty : EDT(set.eng))
                 fxon |= 1u << B_SAVE;            /* brzmienie zmienione: SAVE delikatnie (do wciśnięcia); (1.8.0) na stronach SEQ:
                                                   * wzór niezapisany (SAVE zapisuje wzór) */
-            fxon |= secmid;
+            fxon |= lc >> 16 | (omid & ~btn);    /* (3.3) SEL, miganie; (3.2.1) OCT ±1: średnio */
             if (!sqg.arp_on && (ui.page == V_ARP || sqg.latch))   /* ustawienia ARP, arp wyłączony: przygaszony; (1.5.0) też LATCH
                                                                 * bez ARP (nuty wiszą) */
                 fxon |= 1u << B_ARP;
@@ -1313,11 +1358,18 @@ void app_ui_init(void)
     touch_on(1);
     if (!splash_until) {                     /* pierwszy raz: logo jeszcze chwilę */
         uint32_t now = plat_ms();
-        splash_until = now + SPLASH_MIN > SPLASH_MS ? now + SPLASH_MIN : SPLASH_MS;
+        splash_until = now + splash_left();  /* (3.2.1) do 4 s od włączenia (ogs_app_10.c SPLASH_END) */
         splash_on = 1;
         ui.input_at = 0;
         cv_bgc[0] = 0;                       /* (2.0.2) logo na czarnym jak przy starcie (fm1-base: przed app_init), także z tłem motywu */
         app_splash();
+        plat_led_sweep(glob.g[G_LIGHTS], splash_until - (spl_o0 = plat_ms()));   /* (3.3: logo gaśnie razem ze światłem, ogs_app_10.c)
+                                              * (po app_splash: logo dekoduje się ok. 0,1 s — światło kończy się
+                                              * razem z logo) (3.2.1, pkt 7, Mike 2026-12-18; 2026-12-21 na FM1: „niech animacja
+                                              * trwa tyle co ekran og synth … nie usuwaj żadnej, tylko dodaj”) światło na starcie, tyle co
+                                              * logo: po klawiszach od lewej, od prawej, od środka na boki, na końcu przyciski rozjaśniają się
+                                              * i wracają (Felucca 1.1 + łatka felucca-bsp); koniec jak GLO LIGHTS (OFF: ciemno). Klawisz
+                                              * albo przycisk kończy ją od razu (logo też) */
     } else {
         lcd_fill(0, 0, 240, 240, C_BLACK);
     }
@@ -1401,9 +1453,11 @@ OGS_UI void app_frame(void)
     now = plat_ms();
     pct = vol_pct();                         /* to samo, co na ekranie (inaczej VOL zostawał na 1 %) */
     speak();
-    if (splash_on) {                         /* logo: do SPLASH_MS albo pierwszego dotyku */
-        if (now < splash_until && !ui.input_at)
+    if (splash_on) {                         /* logo: do SPLASH_END albo pierwszego dotyku */
+        if (now < splash_until && !ui.input_at) {
+            app_splash_out(now);             /* (3.3) od przebiegu od środka logo gaśnie */
             return;
+        }
         splash_on = 0;
         lcd_fill(0, 0, 240, 240, C_BLACK);
         ui_redraw();
@@ -1532,6 +1586,13 @@ OGS_UI void app_frame(void)
     if (ui.mode_until && now >= ui.mode_until) {
         ui.mode_until = 0;
         ui_redraw();
+    } else if ((ui.mode_until || ui.page == V_ENGP || ui.page == V_MTL) && bt.rev && !ui.redraw
+               && now - ui.scope_at >= (anim_fast() ? 16u : ui.mode_until ? 40u : 32u)) {   /* (3.3) napis SOLO / MULTI z czerni
+                                              * i karuzela okna ENGINE w ruchu: klatki animacji (jak oscyloskop, który wtedy stoi; przy
+                                              * CPU od 75 % napis co 40 ms, karuzela co 32 ms jak w prototypie); bt.rev 0 = cały / na
+                                              * miejscu: ekran stoi */
+        ui.redraw = 2u;
+        ui.scope_at = now;
     }
     {                                        /* (v0.31) efekty w 16 bitach: zmiana = nowa klatka, pierwszy = komunikat 3 s */
         static uint32_t lo_seen;
@@ -1849,10 +1910,7 @@ OGS_UI void app_frame(void)
             ui_redraw();
         }
     }
-    scope_on = (ui.page == V_HOME && glob.g[G_VHOME] && !ui.mode_until)   /* (v0.92) też widmo EQ */
-            || (ui.page == V_FX && fx_cur()->type == FX_EQ && !(fx_xe(fx_cur())[EQX_AN] & 1u));   /* (2.3: bit 1 = kształt EQ) */
-    scope_tap = (uint8_t)(scope_on && ui.page == V_FX && mt_on ? (fx_mview ? 2u : 1u) : 0u);   /* (2.3, R1 a) widmo EQ w MULTI: za łańcuchem
-                                              * ścieżki albo z wyjścia (MASTER) — było: wybrana przed efektami, ruch EQ nie było widać */
+    scope_mode(now);                         /* (3.3.0) oscyloskop HOME, widmo EQ, obraz IMAGER (wyspa 13) */
     if (scope_on && ui.page == V_HOME && !ui.redraw && now - ui.scope_at >= (anim_fast() ? 16u : 40u)) {   /* oscyloskop: (2.0.2) przy zapasie CPU co klatkę (~62 / s), inaczej co trzecią (~21 / s), tylko gdy gra;
                                                          * (v1.1.0) tylko HOME: przy EQ bufor dla widma, bez rysowania na FX */
         if (eng_sounding())

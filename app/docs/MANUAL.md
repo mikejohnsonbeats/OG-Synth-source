@@ -4,7 +4,7 @@ OG Synth by Mike Johnson Beats is a custom firmware for the M-VAVE FM-1, built f
 effects chain, a sequencer with arpeggiator and MULTI mode (4 tracks at once, with a MASTER chain over the whole mix). Every
 engine has full parameter pages, its own INIT sound, factory presets (all but SAMPLE), 256 USER slots and on-screen graphs.
 
-> This is the short version, for OG Synth 3.1. The full manual: https://ogsynth.cc/manual
+> This is the short version, for OG Synth 3.2. The full manual: https://ogsynth.cc/manual
 
 ---
 
@@ -34,7 +34,10 @@ engine has full parameter pages, its own INIT sound, factory presets (all but SA
   USB still works then: run the install again from the same page and it starts as usual. From 3.1.0, if the page is closed or the
   cable comes out while those areas are written, the FM-1 stays on **UPDATING** instead and waits: open the install page again and
   press Install, and it finishes the install (switched off and on, it comes back to UPDATING). If THE INSTALL IS NOT COMPLETE ever
-  shows, from 3.1.0 the screen also says where to install again: **OGSYNTH.CC/INSTALL**.
+  shows, from 3.1.0 the screen also says where to install again: **OGSYNTH.CC/INSTALL**. From 3.3 the install also goes through
+  m-bootloader 3.x, which refused 3.2.0 (**UPDATER REFUSED** on the FM-1), and an FM-1 that M-Flasher left on THE INSTALL IS NOT
+  COMPLETE finishes on the page again; if a boot program on the FM-1 ever refuses an update, the
+  page now says so (the FM-1 restarted its old firmware, nothing was written, it works as before) instead of "update mode was not found".
 - **Restoring a backup** (3.0) writes in two passes. If it's interrupted, OG Synth says **HALF RESTORED / RESTORE AGAIN** at every
   start until you restore the same file again.
 - **What sounds different after updating from 2.2.0** (3.0): SVF now has its filter where the CUTOFF knob says (it sat about an
@@ -46,6 +49,14 @@ engine has full parameter pages, its own INIT sound, factory presets (all but SA
   stays clean on low bass notes, and the engines' outputs have no DC offset any more; the rest of the drums are unchanged.
 - **Going back to 2.2.0** keeps your sounds. 2.2.0 doesn't know favourites and edited PERFORM 2 transitions, and saving a MULTI scene
   there drops them. A sound saved with a DELAY FEEDBACK step that 2.2.0 doesn't have opens there with the default effects chain.
+- **Going back to 3.2.0** keeps your sounds. 3.2.0 has one resonator per drum kit, so drum sounds with a resonator of their own
+  (chapter 3) play there with the kit's settings. USER presets keep every sound's own resonator for when you come back. So does a
+  factory preset you saved over, unless in 3.2.0 you save over a factory preset or change effect copies. The current kit of a drum
+  engine comes back with its sounds' resonators only if nothing was changed in 3.2.0; a second MULTI track with such a kit starts
+  from INIT there. 3.2.0 has one set of KEYS LAYER for all tracks: a track that is a layer of any track plays there along with
+  whichever track is selected (chapter 8). An octave of -4 or +4 is 0 there. An effect chain with IMAGER (chapter 6) comes up
+  empty there (the whole chain). USER 3 is empty there, and a sample from before 3.3 that reached into USER 3 plays there to the
+  end of USER 2 without the fade (it may click).
 - **Back to the M-VAVE firmware**: same page, section *Back to the stock firmware* (a .fwsc file from disk). It also erases
   OG Synth's data areas, so the next OG Synth install starts from the install screen.
 - **No FM-1**: the browser emulator runs the same code, with sound.
@@ -59,13 +70,37 @@ engine has full parameter pages, its own INIT sound, factory presets (all but SA
 | **SELECT** | pages within a section; in windows and lists: choose |
 | **K1-K4** | the 4 parameters of a page; from HOME they jump straight to the engine's quick page (usually FILTER) and return after 2 s; in MULTI, on HOME: the track mixer (chapter 8) |
 | **SEL** | short = the page's switch (described in the header), confirms in windows; **held + black key** = page shortcuts (OP1-OP6, PITCH, GLOBAL = VOICE, MONO / POLY; on drum engines OP4 = RES ENV / RES LFO) |
-| **ALGO** | the parameters assigned in GLO > ALGO KNOB (up to 8; by default the engine's most important one); in the ENGINE window it jumps between engine groups |
+| **ALGO** | the parameters assigned in GLO > ALGO KNOB (up to 8; by default the engine's most important one); in the ENGINE window it jumps between engine groups; on the FX page it turns the pages (3.3) |
 | **PRESETS** | the engine's presets, each with its own effects; **SEL held + PRESETS** = the next sound with the current effects; **HOME held + PRESETS = ALL PRESETS** (all engines) |
 | **SAVE** | lit when the sound has changed; saves as a new USER preset or overwrites; **on SEQ pages: the pattern** (chapter 7); **SEL held + SAVE = LAB** (variations of the sound, chapter 5) |
-| **FX** | effects chain (right on press); in MULTI it starts with MASTER and the reverb / delay sends, and FX held = PERFORM (chapter 6) |
+| **FX** | effects chain (opens when you let go); in MULTI it starts with MASTER and the reverb / delay sends; FX held = PERFORM, in SOLO and MULTI (chapter 6) |
 | **GLO** | global settings; a second GLO returns to where you came from |
-| **OCT- / OCT+** | octave -3..+3; on a drum engine it is **DRUM TUNE** in semitones, -12..+12 from 3.2.0 (the keys stay where they are), kept apart from the keyboard octave: OCT on a synth never retunes the drums |
+| **OCT- / OCT+** | octave -4..+4 (3.3; it was -3..+3); on a drum engine it is **DRUM TUNE** in semitones, -12..+12 from 3.2.0 (the keys stay where they are), kept apart from the keyboard octave: OCT on a synth never retunes the drums. **After OCT, SELECT goes on choosing the octave** (below) |
 
+- **OCT and SELECT** (3.3): after OCT- / OCT+ the SELECT knob goes on choosing the octave (on a drum engine: DRUM TUNE) while OCT
+  is held or the OCTAVE label shows (1.3 s after the last change; hint SELECT: OCTAVE or SELECT: DRUM TUNE). Another button or knob
+  closes it and does its own job. Not in the name window (OCT moves the cursor there) or in PERFORM (OCT switches between EFFECTS and CURVES there).
+- **OCT lights** (3.3): at octave 0 both OCT buttons are dark; the button of that direction is half bright at ±1 (at every GLO
+  LIGHTS level) and full from ±2 to ±4. On a drum engine it is full whenever DRUM TUNE isn't 0.
+- **Button lights** (3.3): the button of the page you're on is fully lit (EDIT, ENV and LFO also on pages without MORE: whether a
+  page has MORE shows on the screen). It **blinks quickly** on MORE and settings pages: EDIT / ENV / LFO with MORE, SEQ in its
+  settings (PATTERN, SONG, FEEL, OPTIONS, RECORD), ARP on its settings page, FX in PERFORM, SAVE in LAB, HOME in the ENGINE
+  window, in ALL PRESETS and in a MULTI track's engine list. **SEL is half lit** wherever it does something and **fully lit only
+  when it confirms an action; HOME, which cancels it, is fully lit then too**: the SAVE window, IMPORT, COPY SOUND / COPY RESONATOR, DELETE?,
+  FACTORY RESET, SURE? in the pattern TOOLS, BUFFER and USB AUDIO in GLO > AUDIO, UPDATE MODE. In the name window SAVE saves and
+  HOME cancels (both full); SEL (the next letter) is half lit. **REC blinks** (half a second full, half a second half) while you
+  record with PLAY on.
+- **Key animations** (3.3): switching between SOLO and MULTI (both ways) sends one light from the middle of the keys outwards
+  (1.5 s), and the screen shows only the word of the new mode, SOLO or MULTI, almost edge to edge on black, in the ENGINE FONT and
+  the new mode's color (both words the same size in every font): it fades in from black like the logo at power-on, together with
+  the light, is whole after about 0.5 s and stays until 1.5 s; a knob or button closes it. Saving a preset (NEW PRESET or OVERWRITE) sends a shorter light.
+  Only the keys animate (the buttons go on showing their state), and any new key or button ends the light at once.
+  GLO > DISPLAY > ANIMATIONS OFF switches them off (the word then shows whole at once); the light at power-on stays.
+- **At power-on** (3.3) the OG Synth logo comes up out of black while the FM-1 loads and is at full brightness when the keys
+  light up: a light runs across the keys from the left, then from the right, then from the middle outwards. As the light starts
+  from the middle the logo fades back to black (3.3), so the buttons brighten on a black screen and settle at the
+  GLO > DISPLAY > LIGHTS level; OCT- and OCT+ stay dark all through it. It lasts as long as the logo; a key or button ends it at once. The whole start, from power-on to
+  the first page, takes about 4 seconds.
 - Hints appear at the bottom of the screen (GLO > SYSTEM > HINTS). With HINTS off the pages use that space (in MULTI the
   mixer row moves down into it, on the ARP page the steps sit in the middle). Holding SEL shows what the keys do.
 - Engine names are written in Knewave (brush), preset names in Sedgwick (tag); Barlow, the look before 2.0, is in
@@ -78,8 +113,11 @@ engine has full parameter pages, its own INIT sound, factory presets (all but SA
 
 ## 3. Engines
 
-ENGINE window (HOME on HOME): SELECT steps through, ALGO jumps by group (VA, DIGI, DRUM), PRESETS = sounds of that engine, SEL
-confirms (when released), HOME goes back. Each engine comes back with its own sound and its own effects. **SEL held + SELECT /
+ENGINE window (HOME on HOME): the engines stand on a wheel (3.3): the selected one large in the middle, two smaller ones on each
+side, and the top bar shows the group (VA ENGINE, DIGI ENGINE, DRUM ENGINE) with the engine's number (n / 20). SELECT steps
+through and the wheel turns smoothly, ALGO jumps by group (VA, DIGI, DRUM), PRESETS = sounds of that engine, SEL confirms (when
+released), HOME goes back. With ANIMATIONS OFF (GLO > DISPLAY) the wheel jumps straight to its place. Each engine comes back with
+its own sound and its own effects. **SEL held + SELECT /
 ALGO / PRESETS** = the next engine or sound with the current effects (chapter 5).
 
 Every engine with GLIDE has the same **VOICE** page: K1 MODE, K4 GLIDE, LEGATO under SEL; in its MORE K1 BEND RANGE, K2 WIDTH
@@ -166,7 +204,7 @@ heavy sounds), and a busy processor takes held notes away only as a last resort 
 - **FORMANT**: voice and choir: VOICE / SAW / PULSE source + BREATH, 5 formants on every note, singers BASS / TENOR / ALTO / SOPRANO,
   VOWEL A > E > I > O > U (also on ALGO), SHIFT, CHOIR page (SPREAD, JITTER, VIBRATO), ENV 2 > VOWEL for talking basses.
 - **SAMPLE** (2.0): a sound as an oscillator, played chromatically from its root note. K1 on the SAMPLE page = the source:
-  **USER 1-3** (a .wav sent with the Manager, chapter 5) or **REC** (what the FM-1 itself just played). No factory presets: the
+  **USER 1-2** (a .wav sent with the Manager, chapter 5; from 3.3 K1 goes 1, 2, REC) or **REC** (what the FM-1 itself just played). No factory presets: the
   sound is yours, and so are its presets.
   - Pages: SAMPLE (K2 START, K3 TUNE, K4 FINE; KEYBOARD under SEL: OFF plays every key at the sample's own pitch), LOOP (OFF /
     FORWARD / PING-PONG, LOOP START, LOOP END, XFADE; REVERSE under SEL), VOICE (MODE, UNISON, DETUNE, GLIDE; LEGATO under SEL),
@@ -176,9 +214,9 @@ heavy sounds), and a busy processor takes held notes away only as a last resort 
     first sound and stops when it's full, or with SEL on the REC page; it's taken after the output limiter, without the metronome.
     RATE (K1 on REC) = 44.1 / 22 / 11 kHz: about half a second, one or two seconds. A new recording switches SAMPLE to REC; C4
     plays it as it was, at the same level (3.0; recordings stored with older versions also play about 7 dB louder now).
-  - The recording stays until power-off. **STORE** (after REC): TO SAMPLE = USER 1-3, SEL saves it there for good (named REC;
-    from 3.2.0 a full recording fits from USER 1 — USER 2 takes up to 0.46 s at 44.1 kHz, USER 3 0.09 s, a longer one says TOO
-    LONG / FAILED); CLEAR throws it away. From arming until CLEAR, the recording borrows memory from the effects: with the longest chains the last
+  - The recording stays until power-off. **STORE** (after REC): TO SAMPLE = USER 1-2 (3.3; USER 3 is gone, see the Manager
+    below), SEL saves it there for good (named REC; a full recording fits from USER 1 — USER 2 takes up to 0.37 s at 44.1 kHz,
+    a longer one says TOO LONG / FAILED); CLEAR throws it away. From arming until CLEAR, the recording borrows memory from the effects: with the longest chains the last
     effect that no longer fits shows NO MEMORY (2.2.0).
 
 **DRUM**: white keys = the sounds of the kit
@@ -197,15 +235,38 @@ heavy sounds), and a busy processor takes held notes away only as a last resort 
 - **CHOKE, PAN and LEVEL** of a sound sit on K2, K3, K4 in every drum engine: on MIX and in the MORE of the sound's page.
 - **POGO** (per sound): from the hit the pitch slides down (left) or up (right) at a steady speed, up to 4 octaves; 0 = off. In the
   MORE of the sound's page (EDIT there): K1 on SOUND in 88, 99 and LN, on PART in DUAL, K4 on TONE in MORPH.
+- **Copy a sound** (3.3): hold **SEL**, hold the key of the sound to copy and press the key of the sound to replace. A window shows
+  which sound replaces which (e.g. **LT > HC**): **SEL = COPY** takes the whole sound over (its settings, LEVEL, LENGTH / FADE,
+  POGO, its send and its own resonator); the target keeps its **PAN** and **CHOKE** group. On the RESONATOR, RES ENV and RES LFO
+  pages the same gesture opens **COPY RESONATOR**: only the resonator and the send go over, the target sound stays as it is.
+  **HOME = CANCEL**; SELECT and the knobs do nothing while the window is open. In 88, 99 and LN it copies only between sounds of
+  the same kind (e.g. a tom onto another tom, a kick onto a kick); otherwise the screen says OTHER KIND OF SOUND. Up to 3.2.0 the
+  question had YES / NO on SELECT and the target kept its own send.
 - **Resonators** (2.0): every drum engine can send its sounds into METAL, WOOD, NATURAL, FABRIC, GLASS, VOLTAGE, PLASTIC or LASER.
-  From 3.0 it all sits on its own **RESONATOR** page in the ENV section (ENV > RESONATOR > RES ENV > RES LFO): K1 = the send of the
-  sound you're on, K2 MATERIAL, K3 MAT DECAY, K4 MAT TONE (DUAL: WG TYPE, WG DECAY, WG TUNE, MORE K4 WG BODY; WG TUNE / WG DECAY
-  also stay on KIT K1 / K2). **SEL = RESONATOR ON / OFF**: OFF sounds exactly like all sends at 0 and saves the processor; the
-  sends and the material stay for when you switch it back on. Up to 2.2 these knobs were on MIX K1, MIX MORE K3 and KIT MORE K2 / K3
-  (those places are empty now). MORPH keeps its SPRING as the first choice, DUAL has the materials in WG TYPE after TUBE and STRING.
-  A kit without a send sounds as before. **SEL + OP4** = RESONATOR, again = **RES ENV** (an envelope on the resonator: K1-K4 ATTACK, DECAY, SUSTAIN, RELEASE; a filter on the send
-  under SEL: OFF / LP / BP / HP, its CUTOFF, RESO and ENV AMT in MORE), again = **RES LFO** (RATE, DEPTH, DEST: TONE / CUTOFF /
-  LEVEL of the resonance, SHAPE).
+  From 3.0 it all sits on its own **RESONATOR** page in the ENV section (ENV > RESONATOR > RES ENV > RES LFO); up to 2.2 these
+  knobs were on MIX K1, MIX MORE K3 and KIT MORE K2 / K3 (those places are empty now). A kit without a send sounds as before.
+  **SEL + OP4** = RESONATOR, again = **RES ENV** (an envelope on the resonator, open while you hold the sound's key: K1-K4 ATTACK,
+  DECAY, SUSTAIN, RELEASE; a filter on the send under SEL: OFF / LP / BP / HP, its CUTOFF, RESO and ENV AMT in MORE), again = **RES
+  LFO** (RATE, DEPTH, DEST: TONE / CUTOFF / LEVEL of the resonance, SHAPE). RELEASE reads 0-100 like every knob, one step at a
+  time, and past 100 it is **HOLD**: the envelope doesn't close (3.3; up to 3.2.0 it showed no number or a wrong one, and outside
+  DUAL it jumped from HOLD to 99 and 0).
+- **A resonator for every sound** (3.3): every drum sound has its own resonator, e.g. VOLTAGE on the snare and LASER on the kick,
+  in 88, 99, LN, MORPH and DUAL. The RESONATOR, RES ENV and RES LFO pages show the resonator of the sound you're on, and what you
+  turn there changes only that sound: K1 = its send, named after its material (METAL ... LASER or SPRING, otherwise SEND), **K2
+  MATERIAL** (OFF, METAL ... LASER), K3 MAT DECAY, K4 MAT TONE, **SEL = RESONATOR ON / OFF** of that sound (OFF: it plays without
+  it, the settings stay for when you switch it back on), and its own RES ENV with the send filter and RES LFO. The graph shows the
+  sends of all sounds and dims those without a resonator. **MORPH** has **SPRING** in MATERIAL too (K3 / K4 are then SPR
+  DECAY / SPR TONE), **DUAL** has **TUBE** and **STRING**, and K3 WG DECAY, K4 WG TUNE, MORE K4 WG BODY for every material. SPRING
+  and the waveguide stay one per kit, shared by the sounds that use them: their DECAY, TONE (DUAL: WG DECAY, WG TUNE, WG BODY), RES
+  ENV and RES LFO, turned on any of these sounds, change for all of them, and a DUAL kit has either TUBE or STRING: picking one on
+  a part switches every part with the waveguide to it. Sounds you haven't changed on these pages stay on the kit's settings and
+  follow them: DUAL's KIT K1 / K2 WG TUNE and WG DECAY (WG DECAY is also DUAL's ALGO by default) work as in 3.2.0, and an ALGO KNOB
+  or AUTO lane set up before 3.3 on the kit's resonator knobs still moves them. Of these pages GLO > ALGO KNOB and AUTO offer only
+  the sends: a sound's own resonator knobs can't be assigned there. A kit whose sounds all stay on the kit's settings sounds
+  exactly as in 3.2.0. To spare the processor, at most 9 resonators ring at once in SOLO and 4 on each MULTI track: above that, the
+  one hit longest ago (never the kit's) fades out quickly and stays silent until one of its sounds is hit again; while two are
+  fading, a new hit above the limit plays without its resonator until it's hit again. LAB rolls the resonators of the FREE sounds
+  too (chapter 5).
 - The drum pages show the sound you hit on the FM-1's keys (or pick with SEL + key). Sequencer notes, and by default MIDI notes,
   only play it, so the pages stay put while a pattern or a DAW plays the drums (GLO > MIDI > DRUM SELECT, chapter 9).
 
@@ -278,8 +339,10 @@ arpeggiator's settings (chapter 7).
   - **SOUNDS** (3.1.1, drum engines only, page 3/3): which drum sounds roll — e.g. keep your kick and roll only the snare. **Press a
     key** to switch its sound between **FREE** (rolls, key lit) and **LOCK** (stays as in A, key dimmed); the key still plays. On MORPH
     and DUAL the upper keys (UPPER) switch the same 8 sounds. K1 **SOUNDS**: right = ALL, left = NONE; K2 **KIT** (what the whole kit
-    shares: TUNE, DRIVE, ACCENT, DECAY, the resonator, modes): LOCK / FREE. Every time you open LAB all sounds and the kit are FREE
-    (a roll changes the whole kit, as before). Everything locked: SEL says **ALL LOCKED**.
+    shares: TUNE, DRIVE, ACCENT, DECAY, modes, MORPH's SPRING and DUAL's waveguide): LOCK / FREE. From 3.3 a FREE sound rolls its own
+    resonator too, knob by knob as on the RES pages and under the same LOCKS (MATERIAL and ON / OFF are lists: TYPES); a LOCKed sound
+    keeps it as in A. Every time you open LAB all sounds and the kit are FREE (a roll changes the whole kit, as before). Everything
+    locked: SEL says **ALL LOCKED**.
 - **SysEx from other gear and apps** (2.1.2; Dexed, KQ Dixie, a DX7, a CZ, over USB or into the **TRS MIDI IN**): a single DX7
   voice plays at once in FM6 **with its name** (HOME, SAVE suggests it; until another FM6 preset replaces that sound or you save it
   — after a power-off the sound stays, the name doesn't, so save it), a CZ tone plays at once in PHASE (CZ data has no names: INIT).
@@ -300,12 +363,14 @@ arpeggiator's settings (chapter 7).
   too. The heart belongs to the preset: deleting a USER preset or a bank takes it off. Favourites are added in SOLO; MULTI shows
   the hearts. Without favourites everything works as before.
 - **OG SYNTH MANAGER** (the Studio page of ogsynth.cc, Chrome, Edge or Opera, over USB): DX7 sounds and banks (.syx) for FM6,
-  CZ sounds (.syx) for PHASE, deleting DX7 banks, WAVE tables (.wav, up to 63 frames; from 3.2.0 USER 3 up to 15) into USER 1-3
-  and the table editor, **samples (.wav) for SAMPLE** into the same USER 1-3 (a longer sample takes the next slots too: from USER 1
-  about 0.83 s at 44.1 kHz (1.1 s before 3.2.0), down to 11 kHz for about 3.3 s; from USER 3 about 0.09 s; made mono, trimmed and
-  normalised, root note and loop from the file or found for you; an older sample that reached the end of USER 3 loses its last
-  part, at most 0.28 s, and fades out there without a click), **classic .fxp synth presets translated into WAVE** (one or a whole
-  folder, with a list of what was approximated; from 3.2.0 onto the new WAVE knobs and filter types, and a sample's name picks
+  CZ sounds (.syx) for PHASE, deleting DX7 banks, WAVE tables (.wav, up to 63 frames) into USER 1-2 and the table editor,
+  **samples (.wav) for SAMPLE** into the same USER 1-2 (a longer sample takes USER 2 too: from USER 1 about 0.74 s at 44.1 kHz,
+  down to 11 kHz for about 2.9 s; from USER 2 about 0.37 s; made mono, trimmed and normalised, root note and loop from the file or
+  found for you; **from 3.3 there is no USER 3**: its memory holds the new features. The TABLE list and SAMPLE's K1 skip it; an
+  older preset that used it shows USER 3 as empty until you turn the knob. A table or sample you had there is gone after the
+  update (send its .wav again into USER 1 or 2), and an older sample that reached into USER 3 plays to the end of USER 2 and
+  fades out there without a click), **classic .fxp synth presets translated into WAVE** (one or a whole folder, with a list of what was approximated;
+  from 3.2.0 onto the new WAVE knobs and filter types, and a sample's name picks
   a matching new NOISE) and **back** (3.2.0: a WAVE sound from the preset editor saved as a classic .fxp preset, with its table
   of 48 frames, LFOs and matrix), the **preset editor** (every
   parameter of every engine: play it in the browser or live on the FM-1, save it as a USER preset or as a file), the FM-1's
@@ -313,24 +378,30 @@ arpeggiator's settings (chapter 7).
   of the list, which need OG Synth 3.0). From 2.1.0 the pack and the editor keep effect
   copies with their own settings (a pack with copies needs OG Synth 2.1.0; one without them loads on any OG Synth from 1.8.0), the
   editor's .ogsp file holds the whole sound with its effects chain (older .ogsp files still open), and a backup tab gives the same
-  full backup as the *Backup* page.
+  full backup as the *Backup* page. From 3.3 the editor also keeps every drum sound's own resonator (the RESONATOR, RES ENV and RES
+  LFO pages of 88, 99, LN, MORPH and DUAL, chapter 3) in the USER preset on the FM-1 and in the .ogsp file, and live on the FM-1
+  these knobs play at once like the others; an older .ogsp without them opens as before, with every sound on the kit's settings. A
+  preset with a sound's own resonator needs OG Synth 3.3: an FM-1 with an older one saves nothing, and the Manager tells you to
+  update the firmware; presets without one load on any OG Synth as before. IMAGER (3.3) stays in the chain too: the editor keeps
+  it in the USER preset and the .ogsp file.
 
 ## 6. Effects and PERFORM
 
-- **FX**: 8-slot chain (empty by default): SELECT = slot, ALGO = quick choice, SEL short = ON / OFF (on an empty slot: the
-  list), SEL held + SELECT = move it, SEL held longer = effects list, FX on FX = MORE.
-- **Several of the same effect (2.1.0)**: the 16 light effects marked **+** in the list (DISTORTION, SATURATION, DRIVE HQ,
+- **FX**: 8-slot chain (empty by default): SELECT = slot, SEL short = ON / OFF (on an empty slot: the list), SEL held + SELECT
+  = move it, SEL held longer = effects list, FX on FX = MORE. **ALGO turns the pages too** (3.3): right = next (like FX), left =
+  back, in a loop. Turning ALGO no longer changes the effect: pick it from the list.
+- **Several of the same effect (2.1.0)**: the 16 light effects marked **+** in the list (DISTORTION, SATURATION, DISTORTION HQ,
   SATURATION HQ, BITCRUSHER, EQ, SIDECHAIN, TRANSIENT, FILTER, AUTO WAH, VOWEL, PHASER, TREMOLO, RING MOD, OCTAVER, SUB) can sit in
   the chain up to 8 times, e.g.
   a DISTORTION and a FUZZ after it, or an EQ before and after the drive. Each copy is a separate effect with all its own settings
   (knobs, MORE pages, SYNC). The heavier effects (DELAY, REVERB, CHORUS, SHIMMER...) stay once per chain. On the right of the list:
   **HERE** = in the slot you edit, **SLOT 2** / **SLOT 1,4** = where it already is; under the cursor **ADD** = a new copy here,
-  **MOVE** = it comes here (empty slot), **SWAP** = it trades places with the effect in this slot. ALGO can pick a light effect
-  that is already in the chain too (a new copy). Moving or swapping effects takes each one's settings with it. MULTI tracks play
-  the copies of their presets too, and MASTER can hold copies as well (chapter 8); each copy counts in the effects' CPU limit (below). 30 effects in seven groups: drive, dynamics, filter, mod, pitch, time and space (DISTORTION,
-  SATURATION, DRIVE HQ, SATURATION HQ, CHORUS, REVERB, DELAY, COMPRESSOR, EQ, PHASER, FLANGER, MULTIBAND / OTT, AUTO WAH, SUB, VOWEL, COMB, STUTTER, GRAIN,
-  SHIMMER, OCTAVER, FREQ SHIFT, LO-FI and more). DELAY and REVERB at MIX 100 play only the effect.
-- **Effect settings come back**: an edited effect you swap for another (ALGO, the list, EMPTY) returns with its settings when
+  **MOVE** = it comes here (empty slot), **SWAP** = it trades places with the effect in this slot.
+  Moving or swapping effects takes each one's settings with it. MULTI tracks play
+  the copies of their presets too, and MASTER can hold copies as well (chapter 8); each copy counts in the effects' CPU limit (below). 31 effects in seven groups: drive, dynamics, filter, mod, pitch, time and space (DISTORTION,
+  SATURATION, DISTORTION HQ, SATURATION HQ, CHORUS, REVERB, DELAY, COMPRESSOR, EQ, PHASER, FLANGER, MULTIBAND / OTT, AUTO WAH, SUB, VOWEL, COMB, STUTTER, GRAIN,
+  SHIMMER, IMAGER, OCTAVER, FREQ SHIFT, LO-FI and more). DELAY and REVERB at MIX 100 play only the effect.
+- **Effect settings come back**: an edited effect you swap for another (in the list, also EMPTY) returns with its settings when
   you pick it again in the same sound. The last 4 edited effects are kept; a preset change or switching off forgets them.
 - **Memory**: the effects share one memory. When it runs out, an effect plays in 16 bits: its name, its slot and a DELAY TIME or
   STUTTER DIV past full quality turn **pale orange** (FX MEMORY FULL: ORANGE FX = 16-BIT; from 3.0 that message shows only when you
@@ -340,7 +411,7 @@ arpeggiator's settings (chapter 7).
   it really costs at its current knobs (more HYPER VOICES, a denser GRAIN, an EQ band away from 0 dB, a heavier TYPE all cost
   more). A change that would go over the limit doesn't happen, and the screen says so at once: an effect you add doesn't go in
   (**CPU LIMIT / SHIMMER DOESN'T FIT**), a knob stops at the highest value that still fits (**VOICES STOPS HERE**), a heavier TYPE
-  stays as it was, ALGO skips effects that don't fit, and in SOLO an effect you move stays where it is if the new order would cost
+  stays as it was, and in SOLO an effect you move stays where it is if the new order would cost
   more (**CAN'T MOVE HERE**). A change that makes the effects lighter, or costs the same, always works (turning a knob down isn't
   always lighter: an EQ GAIN going below 0 dB or a HIGH CUT leaving its top switches a filter on). In SOLO the limit depends on
   the engine (a heavy engine like WAVE leaves less for effects than PHYS or 8BIT). While you play nothing switches off: an effect that plays keeps playing, and there is
@@ -354,11 +425,28 @@ arpeggiator's settings (chapter 7).
   sample for sample (DISTORTION, CHORUS and STUTTER work as before). The one exception is the **COMPRESSOR** (3.0): it holds its gain reduction
   for at least a quarter of RELEASE (25 ms at most) before it lets go, so low notes (50-100 Hz) with 3-6 dB of reduction stay clean (PUMP
   works as before); on bass it compresses a little more exactly as THRESH and RATIO say (up to about 1 dB quieter).
-- **DRIVE HQ and SATURATION HQ (3.0)**: two more effects in the DRIVE group. DRIVE HQ is DISTORTION (TYPE SOFT, HARD, TUBE, FUZZ,
+- **DISTORTION HQ and SATURATION HQ (3.0)**: two more effects in the DRIVE group (up to 3.2 DISTORTION HQ was called DRIVE HQ; on
+  the slot DIST HQ, like SAT HQ). DISTORTION HQ is DISTORTION (TYPE SOFT, HARD, TUBE, FUZZ,
   FOLD, RECT) and SATURATION HQ is SATURATION (TAPE, TUBE, OG) with the same knobs, MORE pages and loudness, computed so that high
   DRIVE and high notes make far fewer mirrored overtones (aliasing): the top end stays cleaner, most of all in HARD, FOLD, RECT and
   FUZZ. They cost more processor than the originals and count in the CPU limit like any effect; DISTORTION and SATURATION sound
   exactly as before. A sound, scene or MASTER that uses them loads without its effects (an empty chain) on 2.2.0 or older.
+- **HIGH CUT of DISTORTION and DISTORTION HQ (3.3)** works after the drive: it cuts the top end the distortion makes. Up to 3.2.0 it
+  filtered the sound going in, and the drive grew the highs back, so the knob did almost nothing. LOW CUT stays before the drive.
+  A sound with HIGH CUT OFF (every factory preset) sounds as before.
+- **IMAGER (3.3)**: stereo width, at the end of the SPACE group; it works in the SOLO chain, on every MULTI track and in MASTER FX.
+  **K1 WIDTH** 0..100: 50 leaves the sound as it is, 0 = mono, 100 = the sides twice as wide. The sum in mono never changes.
+  **K2 STEREOIZE** (OFF, 1-20 ms) widens even a mono sound once WIDTH is above 50 (the more WIDTH, the more of it). **K3 FROM**
+  and **K4 TO** set the band WIDTH and STEREOIZE work in; outside it the stereo stays as it is. TO alone with WIDTH 0 puts the
+  bass in mono; FROM alone changes only what is above it. **MORE**: K1 **TYPE** of STEREOIZE (**I** one short echo on the sides,
+  **II**, to begin with, many small reflections, smoother), K2 FROM SLOPE and K3 TO SLOPE, 12 or 24 dB. SEL switches IMAGER on
+  and off like any effect (on, the slot shows I or II). On the left the page draws the width across 20 Hz - 20 kHz like the EQ
+  curve (the middle line = as it is, up = wider, down = towards mono; grey while IMAGER is off). On the right, while IMAGER is on
+  and the sound plays (like the EQ spectrum), a live POLAR picture of the stereo (straight up = mono, a wider fan = wider stereo)
+  and under it the correlation, -1..+1 (+1 = mono, 0 = very wide, below 0, in red, = the sides louder than the middle). At
+  WIDTH 50 with STEREOIZE OFF the sound passes sample for sample. A wider image gives higher left / right peaks for the same
+  sound, so the output limiter (GLO > AUDIO > LIMIT) may turn it down a little sooner. A sound, scene or MASTER with IMAGER loads without its effects
+  (an empty chain) on 3.2.0 or older.
 - SATURATION TYPE **OG** = the output stage used up to 1.7.0, as an effect: DRIVE 0.0DB + TONE OFF + MIX 100 + LEVEL 0 sounds
   exactly like it (put it last in the chain; switching TYPE to OG sets an untouched DRIVE / TONE to these values). LO-FI MORE: SATURATE, TONE, LEVEL (a new LO-FI starts as loud as the dry sound).
   EQ: 4 bands, GAIN -24..+24 dB, LOW CUT / HIGH CUT across 20 Hz - 20 kHz (an EQ from older presets switches to these ranges the
@@ -388,18 +476,21 @@ arpeggiator's settings (chapter 7).
   notes again an octave (OCT -1) and two octaves (OCT -2) lower, with the same filters and LFO, no delay. Only free voices are
   used: your notes always come first (6 notes in all at most; none on a MONO sound, fewer with low VOICES or with
   UNISON). Not on MINI, the drum engines or a MULTI track.
-- **PERFORM, MULTI only** (FX held + key): live effects on the whole 4-track mix (repeats, gates, tape stops, rewinds, filter
-  sweeps, LATCH). Without a key K1-K4 = FILTER, CRUSH, THROW, DEPTH; an effect key held + knob = its settings (K1 SYNC, K2 START,
-  K3 LENGTH; SCRATCH: SYNC, RATE 1/32-1/2). OCT+ / OCT- = CURVES (GATE, PUMP, REPEAT, HALF on F3-B3). In SOLO, FX works right on
-  press (FX page, second press = MORE).
+- **PERFORM** (FX held + key; in SOLO too from 3.3, after the effects chain): live effects on the whole mix (repeats, gates, tape
+  stops, rewinds, filter sweeps, LATCH). Without a key K1-K4 = FILTER, CRUSH, THROW, DEPTH; an effect key held + knob = its settings (K1 SYNC, K2 START,
+  K3 LENGTH; SCRATCH: SYNC, RATE 1/32-1/2). OCT+ / OCT- = CURVES (GATE, PUMP, REPEAT, HALF on F3-B3). A short FX press opens the
+  FX page when you let go (in SOLO up to 3.2 it opened right on press). The page is called **PERFORM 1** (3.3) and shows 1/2 at the top right (PERFORM 2 shows
+  2/2); NO DRUMS, CURVES and LATCH are small at the top right, with 1/16 GRID under them while the SEQ plays.
 - **PERFORM stays open**: hold FX and release it without touching a key or knob - the keys are now effects without FX (held,
   or on / off with LATCH = SEL). A single short FX click or HOME goes back to the page you came from; latched effects keep
   playing until you switch them off in PERFORM or turn LATCH off. The old way still works: FX held + key (or knob), release FX
   and PERFORM closes. A red REWIND LENGTH = not enough memory for full speed (it rewinds slower).
 - **PERFORM ON / OFF** (3.0, moved here from GLO > AUDIO): on the PERFORM page **hold SEL for 0.8 s** (without a knob or key).
-  OFF: the page stays open and dimmed (OFF, HOLD SEL: ON), the effect keys and knobs do nothing, SEL + K1-K4 (track volumes) still
-  work, and MULTI's effects get the processor share and memory PERFORM keeps for itself. A short SEL is LATCH as before. Saved at once.
-- **PERFORM 2** (3.0, MULTI only): a second PERFORM page with **25 transitions** — builds, risers and drops over the whole mix.
+  OFF: the page stays open and dimmed (OFF, PERFORM 1 OFF, HOLD SEL: ON), the effect keys and knobs do nothing, SEL + K1-K4
+  (track volumes) still work, and MULTI's effects get the processor share and memory PERFORM keeps for itself. A short SEL is
+  LATCH as before. Saved at once. One setting for SOLO and MULTI; a new FM-1 (or FACTORY RESET EVERYTHING) starts with PERFORM 1
+  and PERFORM 2 OFF (3.3).
+- **PERFORM 2** (3.0; in SOLO too from 3.3): a second PERFORM page with **25 transitions** — builds, risers and drops over the whole mix.
   **SELECT** right = PERFORM 2, left = PERFORM 1 (remembered; SELECT no longer leaves PERFORM). **Hold SEL 0.8 s** = PERFORM 2
   ON / OFF (OFF by default). Keys **F3-F5** = transitions 1-25: held, it plays; let go = **DROP** (back to the dry mix right on the
   bar). Short SEL = LATCH (its own, apart from PERFORM 1). **ALGO** = macro knob of the playing transition (0-100 %; in AUTO it
@@ -414,6 +505,14 @@ arpeggiator's settings (chapter 7).
   saves. Only changed transitions are stored (with the MULTI scenes' MASTER); FACTORY RESET EVERYTHING brings back the factory
   ones, PRESETS doesn't touch them. When the effects leave PERFORM no memory, the page says NO MEMORY: FREEZE, FLANGE, LOOP OFF
   and those parts of a transition don't play (the rest does).
+- **PERFORM in SOLO** (3.3): the same pages, keys and settings, on the sound after its effects chain; it keeps no processor share
+  or memory for itself, so no preset loses an effect. With a very heavy chain a PERFORM key or knob says **CPU LIMIT / PERFORM
+  DOESN'T FIT** and plays nothing; with a DELAY in the chain PERFORM has no memory (only GATE, LPF, HPF and CRUSH play).
+  PERFORM 2 uses the preset's own REVERB and DELAY: a transition's REVERB, DELAY and DRY parts turn their MIX up (less DRY = more
+  reverb and echo, less dry sound), REV DECAY and DELAY FDBK their DECAY and FEEDBACK. Without a REVERB or DELAY in the chain those
+  parts are dimmed in the transition editor and silent; the rest of the transition plays. After the DROP the dry sound comes back
+  at once and the reverb and echo fall back to the preset's MIX over a quarter note (a preset with MIX above 50 % goes straight
+  back to its own MIX). SEL + K1-K4 (track volumes) and NO DRUMS are MULTI only.
 
 ## 7. Sequencer, arpeggiator, RACK
 
@@ -544,7 +643,7 @@ arpeggiator's settings (chapter 7).
 
 ## 8. MULTI: 4 tracks and MASTER
 
-- To enter: **hold HOME** (hold it again to go back to SOLO). The new mode appears on screen for a moment.
+- To enter: **hold HOME** (hold it again to go back to SOLO). The word of the new mode shows on screen for a moment (1.5 s; chapter 2, Key animations).
 - **Your SOLO sound and MULTI** (2.1.2): a MULTI track with the same engine plays the same sound as SOLO (one sound per engine;
   a second track with that engine has its own). **GLO > PLAY > SOLO SOUND** decides what happens when you switch: **TRACK**
   (as before) — back in SOLO you play the track you had selected in MULTI; **KEEP** — back in SOLO you get your own SOLO sound;
@@ -579,14 +678,22 @@ arpeggiator's settings (chapter 7).
 - **SEL held + K1-K4 = VOL of T1, T2, T3, T4** (a mixer for all four tracks at once, for playing live and recording): while SEL
   is held, the four knob boxes show T1-T4 with their levels (red MUTE on a muted track). It works on the PERFORM screen too. After
   a turn, letting go of SEL does nothing (no MUTE).
-- **SEL held longer (without a knob) = engine list** for the track: SELECT = engine, ALGO = group, SEL = OK, HOME = back without a change; red = can't play now, with the reason. On an empty track a short
+- **SEL held longer (without a knob) = engine list** for the track: SELECT = engine, ALGO = group, SEL = OK, HOME = back without a change; red = can't play now, with the reason. From 3.3 it is the same wheel as the SOLO ENGINE window, with the group and n / 20 above it; EMPTY and SOLO are places on the wheel. On an empty track a short
   SEL opens the list too.
 - **4 sounds at once**: the 4 tracks play together from the sequencer and from MIDI (channels 1-4). The FM1 keys play the
-  **selected** track, plus every track with **KEYS LAYER** on: **hold ARP + OP1-OP4 = KEYS LAYER T1-T4 ON / OFF** (a **+** in
-  the track bar; while ARP is held the OP keys of layered tracks light up). Layered synth tracks get the same notes as the
-  selected one (octave, TRANSPOSE, chord, ARP, LATCH, pedal); a layered drum track plays the sound under the key. A layer is
-  saved with MULTI and in scenes. Recording with the keys goes to the selected track only. Switching the selected track doesn't
-  cut a long note coming from a DAW.
+  **selected** track, plus the tracks layered on it. **KEYS LAYER** (3.3: every track has its own): **hold ARP + OP1-OP4** =
+  T1-T4 ON / OFF as a layer of the track under the cursor (on that track itself: SELECTED), so T2 can play together with T1 while
+  T3 plays alone. A **+** in the track bar marks the layers of the track under the cursor; while ARP is held their OP keys light
+  up. Layers play from the FM1 keys, from ARP and (3.3) from MIDI notes that play the selected track (its channel, or a channel no
+  track listens to: UNASSIGNED, chapter 9). Layered synth tracks get the same notes as the selected one (octave, TRANSPOSE, chord,
+  ARP, LATCH, pedal); a layered drum track plays the sound under the key, and from MIDI the note itself, as on its own channel. The
+  layers are saved with MULTI and in scenes, each track's own; after updating from 3.2.0 every track with an engine gets the layers
+  you had (so it plays as before), an empty track none. Recording with the keys goes to the selected track only, and the
+  sequencer's patterns don't use layers. Switching the selected track doesn't cut a long note coming from a DAW.
+- **An empty track under the cursor is silent** (3.3): with the cursor on a track without an engine, the FM1 keys play nothing,
+  and neither do MIDI notes on that track's channel or on a channel no track listens to (up to 3.2.0 the track selected before
+  played). Only that empty track's own layers play, if it has any (without ARP, CHORD, LATCH or pedal). The track selected before
+  keeps playing its pattern and its own MIDI channel; notes held on the keys stop when the cursor moves onto the empty track.
 - **OCT** on a synth track moves the keys of the synth tracks; on a drum track it is the drums' DRUM TUNE. The two are kept apart
   (2.0.1), so changing the octave on T2-T4 never retunes the drums.
 - **EDIT held + K1-K4 = the engine's quick page** (usually FILTER), like K1-K4 on the SOLO main screen; back after 2 s.
@@ -596,7 +703,9 @@ arpeggiator's settings (chapter 7).
   A scene also keeps its SEQ pattern: with SEQ > OPTIONS > SCENE = **+ PATTERN** (default) loading it switches to that pattern too
   (SOUND = sounds only).
 - **FX page in MULTI**: first **MASTER**, then the shared **REVERB and DELAY sends** (S1 / S2, in the order they play; swap them to
-  change it), then the selected track's chain. The swap (ALGO on a MASTER FX slot, or SEL held + SELECT between them) has three
+  change it), then the selected track's chain, counted FX 1 / 8 to FX 8 / 8 (3.3; S1, S2 and MASTER have no number; a REVERB or
+  DELAY from the SOLO chain plays as a send there and its slot is hidden: FX 1 / 7 ...). The swap (SEL held on a send slot, or SEL
+  held + SELECT between them) has three
   settings from 3.0: **DELAY > REVERB**, **REVERB > DELAY** and **REVERB + DELAY**, where neither feeds the other (the echoes stay
   out of the reverb and the reverb out of the echoes); it switches without a click and costs nothing extra.
 - **Effects per track**: every effect except REVERB and DELAY plays on a track, with its own sound. OCTAVER, SUB, COMB and AUTO WAH
@@ -662,10 +771,11 @@ below); 2048 still takes some, so a few presets with long DELAYs run their effec
 moved to the PERFORM page in 3.0 (chapter 6).
 **USB AUDIO** (3.1.0, page 2; OFF by default): ON makes the FM-1 a USB audio input as well, so a computer (Windows, macOS, Linux),
 an iPhone or an iPad can record what the FM-1 plays: 44.1 kHz, 16-bit stereo, the same sound as the output (after MASTER), no driver
-needed (on a computer it shows up as an input named after OG Synth). OFF = only MIDI over USB, as before (the FM-1 isn't on the
-computer's list of audio devices). As with BUFFER, the knob picks and **SEL applies** it (the line under it says USB RECONNECTS;
-**HOME** leaves without a change); the FM-1 then drops off USB for about 2 seconds, MIDI too, and comes back with or without the audio
-input, no restart. The setting stays after power-off. It works with every BUFFER size; it takes a little processor (about 1 point in
+needed (on a computer it shows up as an input named after OG Synth; on Windows it is on the recording list as Line (OG Synth): the
+FM-1 only sends sound, so it isn't among the speakers). OFF = only MIDI over USB, as before (the FM-1 isn't on the computer's list of
+audio devices). The knob picks it and a window says what will happen and asks SURE?   SEL: YES   HOME: NO (3.3; also with HINTS OFF):
+**SEL** switches, **HOME** closes the window without a change. The FM-1 then drops off USB for about 2 seconds, MIDI too, and comes
+back with or without the audio input, no restart; the sound on the FM-1 keeps going. The setting stays after power-off. It works with every BUFFER size; it takes a little processor (about 1 point in
 MULTI), so in the heaviest scenes switch it off when you don't record.
 Two USB devices can't connect to each other: a sampler or groovebox that is itself a USB device takes the FM-1's sound from the
 headphone / line output instead.
@@ -683,7 +793,8 @@ SETTINGS and EVERYTHING also put MULTI's shared REVERB and DELAY at MIX 100 with
 favourites and edited PERFORM 2 transitions — like a first install; the screen lists it all, and with SEQ playing it says STOP THE SEQ
 FIRST), BACKUP, CALIBRATION, HINTS, UPDATE MODE.
 
-**DISPLAY**: visuals, lights, color (ORANGE / GREEN / PURPLE / CYAN / RED / MONO / TEAL / **PINK**: neon pink in SOLO, fuchsia across
+**DISPLAY**: visuals, lights, **ANIMATIONS** (3.3, right after KEY LIGHTS: the key animations while you work, SOLO / MULTI and saving a preset, ON by default;
+OFF keeps only the light at power-on, and the SOLO / MULTI word shows whole at once), color (ORANGE / GREEN / PURPLE / CYAN / RED / MONO / TEAL / **PINK**: neon pink in SOLO, fuchsia across
 MULTI), **ENGINE FONT** and **PRESET FONT** (KNEWAVE for engines and SEDGWICK for presets by default, or BARLOW, the look before
 2.0, each on its own), where the color goes (2.0.2): **BACKGROUND** and **BARS** OFF / LOW (checkerboard) / HIGH in the theme
 color, **TEXT**, **TILES**, **HINTS** and **GRID** (the NOTES / AUTO grid) each OFF (gray), THEME or a color of their own (MONO =
@@ -726,14 +837,19 @@ CHANNEL, OTHER TRACKS, KNOB PICKUP (JUMP / CATCH), **DRUM SELECT**, **UNASSIGNED
 ## 10. Troubleshooting
 
 - **The installer doesn't see the FM-1**: unplug and replug the FM-1, reload the page; the page retries by itself when the
-  mode changes.
+  mode changes. Plug the FM-1 straight into the computer, not into a hub shared with another audio device (such as a headset's
+  receiver): there firmware older than 3.3 could get its USB name garbled now and then (from 3.3 the name stays intact, and the
+  install and backup pages find an FM-1 with a slightly garbled name too).
+- **The page says the FM-1 did not start the update and restarted its old firmware** (3.3): a boot program on the FM-1 (for example
+  m-bootloader) refused the package. Nothing was written, and the FM-1 works as before; tell us what its screen showed.
 - **The FM-1 stayed in update mode** ("Felucca Update"): running *Install* again finishes the write.
 - **OG SYNTH INSTALL / THE INSTALL IS NOT COMPLETE** at power-on (3.0): the install was cut off, or OG Synth's data areas are
   missing or from another version. Run *Install* again from the same page (from 3.1.0 the screen names it: OGSYNTH.CC/INSTALL);
   your sounds stay. **UPDATING** that doesn't move on (3.1.0): an install was cut off while the data areas were written; open the
   install page and press Install, it finishes. **HALF RESTORED / RESTORE AGAIN**:
   a backup restore was interrupted, restore the same file again (chapter 1). **FONTS MISSING / INSTALL AGAIN** in the PERFORM 2
-  editor: the same cause, the same cure; the transitions still play.
+  editor: the same cause, the same cure; the transitions still play. From 3.3 a damaged fonts area stops the FM-1 at power-on
+  with THE INSTALL IS NOT COMPLETE instead (up to 3.2.0 it started with the names in BARLOW and said FONTS MISSING).
 - **A red NOT SAVED at the bottom of the screen** (3.0): a change couldn't be saved for 15 seconds, because something keeps
   sounding (a held note, an echo that never ends). It saves itself in silence and the message goes away; STOP or REC OFF saves
   everything after one second of silence.

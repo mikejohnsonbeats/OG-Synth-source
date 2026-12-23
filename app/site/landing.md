@@ -5,7 +5,7 @@ PHASE, WAVE, VECTOR, 8BIT, PHYS, FORMANT, SAMPLE; perkusja MORPH, 88, 99, LN, DU
 Import brzmień DX7 i Casio CZ. [Instrukcja](manual/).
 
 Nowości w 3.0 „Twenty”: PERFORM 2 (25 przejść dla całego miksu), ulubione presety, wibrato na pojedynczej nucie, wybór bufora audio,
-nowe tryby DELAY i REVERB, dokładniejszy EQ, REVERB i DELAY obok siebie w MULTI, czystsze przestery DRIVE HQ i SATURATION HQ
+nowe tryby DELAY i REVERB, dokładniejszy EQ, REVERB i DELAY obok siebie w MULTI, czystsze przestery DISTORTION HQ (do 3.2: DRIVE HQ) i SATURATION HQ
 oraz czystsze brzmienie silników.
 
 Wersja {{VERSION}}. Instalujesz na własną odpowiedzialność; instalator potrafi też przywrócić firmware M-VAVE.
